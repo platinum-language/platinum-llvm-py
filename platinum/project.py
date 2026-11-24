@@ -7,7 +7,7 @@ from pathlib import Path
 
 from platinum.lexer import Source
 from platinum.parser import Parser, ParserResult
-from platinum.parser.ast import ModuleStatement
+from platinum.parser.ast import MacroDeclarationStatement, ModuleStatement
 from platinum.semantic import SemanticAnalyzer, SemanticDiagnostic, SemanticResult, Severity
 from platinum.semantic.symbols import Symbol, SymbolKind
 
@@ -24,6 +24,7 @@ class LoadedModule:
     analyzer: SemanticAnalyzer | None = None
     result: SemanticResult | None = None
     exports: dict[str, Symbol] = field(default_factory=dict)
+    macros: dict[str, MacroDeclarationStatement] = field(default_factory=dict)
 
 
 @dataclass
@@ -65,6 +66,7 @@ class ProjectLoader:
         entry_path = entry_path.resolve()
         entry_id = self._module_id_for(entry_path)
         self._load_file(entry_path, entry_id)
+        self._collect_and_reparse_macros()
         for module_id in list(self.modules):
             self._analyze_module(module_id)
         return ProjectResult(entry=entry_id, modules=dict(self.modules), diagnostics=list(self.diagnostics))
@@ -114,6 +116,11 @@ class ProjectLoader:
             return module
         module.node = parser_result.node
         assert parser_result.node is not None
+        module.macros = {
+            statement.name: statement
+            for statement in parser_result.node.statements.statements
+            if isinstance(statement, MacroDeclarationStatement)
+        }
         for imp in parser_result.node.imports:
             target_id = "::".join(imp.module_path.parts)
             target_path = self._resolve_module_path(imp.module_path.parts)
@@ -134,6 +141,35 @@ class ProjectLoader:
         self._loading.discard(module_id)
         self.modules[module_id] = module
         return module
+
+    def _collect_and_reparse_macros(self) -> None:
+        """Collect macro declarations, then reparse modules with imported macros bound."""
+        for module in self.modules.values():
+            if module.node is not None:
+                module.macros = {
+                    statement.name: statement
+                    for statement in module.node.statements.statements
+                    if isinstance(statement, MacroDeclarationStatement)
+                }
+        for module_id, module in list(self.modules.items()):
+            if module.node is None:
+                continue
+            imported: dict = {}
+            for imp in module.node.imports:
+                target = self.modules.get("::".join(imp.module_path.parts))
+                if target is None:
+                    continue
+                for imported_name in imp.names:
+                    declaration = target.macros.get(imported_name)
+                    if declaration is not None:
+                        imported[imported_name] = declaration
+            if not imported:
+                continue
+            reparsed = Parser(module.source, module=True, imported_macros=imported).parse()
+            if reparsed.error is None and reparsed.node is not None:
+                module.parser_result = reparsed
+                module.node = reparsed.node
+                module.result = None
 
     def _analyze_module(self, module_id: str) -> SemanticResult | None:
         module = self.modules.get(module_id)

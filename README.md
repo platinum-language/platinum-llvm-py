@@ -182,3 +182,61 @@ for diagnostic in result.errors:
 
 Import path `a::b` resolves to `a/b.platinum` under the project root. Only
 `pub` top-level declarations are exported to importing modules.
+
+# Built-in debug printer and macros
+
+`$name(args...)` parses to `MacroInvocationExpression`. Known built-in macros
+are expanded into `expansion` immediately, while unknown macros remain as
+unexpanded wrappers for semantic diagnostics.
+
+The built-in debug printer is currently `$print(...)`:
+
+```platinum
+func main() -> i32 {
+    $print("hello", 42);
+    return 0;
+}
+```
+
+It expands to `debug::print(...)`, is typed as `void`, and is implemented by
+`platinum.macros.DEBUG_PRINTER`. Later this can be replaced by a print written
+in Platinum without changing the `$print` syntax.
+
+User macros support fixed and variadic captures:
+
+```platinum
+macro pair($a:expr, $b:expr) {
+    $print($a, $b);
+}
+
+macro log($($v:expr),*) {
+    $print($($v),*);
+}
+
+func main() -> i32 {
+    $pair(1, 2);
+    $log(1, "x", true);
+    return 0;
+}
+```
+
+A variadic `$(...),*` capture accepts any number of arguments, including zero
+for `*` and one or more for `+".
+
+Macros can be imported like other public items:
+
+```platinum
+from lib import log;
+from lib import log as lg;
+
+$log(1, 2);
+$lg(3);
+```
+
+`ProjectLoader` collects `macro` declarations from imported modules and binds
+them under the imported name or alias before parsing the importing module.
+
+# Float types
+
+Supported float types include `f8`, `f16`, `f32`, and `f64`. Suffixes are
+strict: `1.0f16` has type `f16` and is not assignable to `f8`.

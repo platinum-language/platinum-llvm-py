@@ -398,12 +398,12 @@ class ParserTests(unittest.TestCase):
         self.assertIsInstance(stmt.step, ast.AssignmentExpression)
 
     def test_parse_surfaces_lexical_error_inside_statement(self) -> None:
-        result = self.parse('func main -> i32 { return 1 $ 2; }')
+        result = self.parse('func main -> i32 { return 1 ` 2; }')
         self.assertIsNotNone(result.error)
         self.assertIn("Lexical error", result.error)
 
     def test_parse_surfaces_trailing_lexical_error(self) -> None:
-        result = self.parse('func main -> i32 { return 0; } $')
+        result = self.parse('func main -> i32 { return 0; } `')
         self.assertIsNotNone(result.error)
         self.assertIn("Lexical error", result.error)
 

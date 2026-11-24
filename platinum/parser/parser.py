@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 from platinum.lexer import Token, TokenKind, Lexer, LexerResult, Source
+from platinum.macros import MacroRegistry, default_macro_registry
 from platinum.parser import ast
 
 
@@ -33,10 +34,19 @@ class Parser:
     program: ast.ModuleStatement
     source_path: str
 
-    def __init__(self, source: Source, module: bool) -> None:
+    def __init__(
+        self,
+        source: Source,
+        module: bool,
+        macros: MacroRegistry | None = None,
+        imported_macros: dict | None = None,
+    ) -> None:
         self.source_path = source.source_path
         self.lexer = Lexer(source)
         self.module = module
+        self.macro_registry = macros if macros is not None else default_macro_registry()
+        self.imported_macros = imported_macros or {}
+        self.macro_expansion_depth = 0
         self.lexer_errors: list[LexerResult] = []
         self.current_token: Token = Token(TokenKind.EOF)
         self._advance()
@@ -88,6 +98,7 @@ class Parser:
                         self.current_token.column,
                     )
                 imports.append(self._mark_span(import_stmt, import_start))
+                self._register_imported_macros(import_stmt)
                 continue
 
             statement = self.parse_statement()
@@ -287,6 +298,8 @@ class Parser:
                     statement = self.parse_type_alias_statement()
                 case "do":
                     statement = self.parse_do_while_statement()
+                case "macro":
+                    statement = self.parse_macro_declaration()
                 case _:
                     statement = None
         elif self.current_token.is_kind(TokenKind.IDENTIFIER):
@@ -305,13 +318,23 @@ class Parser:
             )
             or (
                 self.current_token.is_kind(TokenKind.OPERATOR)
-                and self.current_token.value in ("-", "+", "!", "~", "*", "&")
+                and self.current_token.value in ("-", "+", "!", "~", "*", "&", "$")
             )
         ):
             statement = self.parse_expression_statement()
         if statement is not None:
             return self._apply_modifiers(statement, visibility, attributes)
         return None
+
+    def _register_imported_macros(self, imp) -> None:
+        """Bind imported macro names (and aliases) into the local registry."""
+        if not self.imported_macros or not imp.names:
+            return
+        for imported_name in imp.names:
+            declaration = self.imported_macros.get(imported_name)
+            if declaration is not None:
+                bound = imp.aliases.get(imported_name, imported_name)
+                self.macro_registry.register_user_alias(bound, declaration)
 
     def parse_import_statement(self) -> ast.ImportStatement | None:
         """Parse: import std::io [as io]; or from std::io import print, read;"""
@@ -1632,6 +1655,100 @@ class Parser:
 
         return ast.DoWhileStatement(body, condition, label)
 
+    def parse_macro_declaration(self) -> ast.Statement | None:
+        """Parse: macro name($($x:expr),*) { expansion }"""
+        self._advance()  # consume 'macro'
+        self._skip_trivia()
+        if not self.current_token.is_kind(TokenKind.IDENTIFIER):
+            return None
+        name = self.current_token.value
+        self._advance()
+        self._skip_trivia()
+        if not (self.current_token.is_kind(TokenKind.PUNCTUATION) and self.current_token.value == "("):
+            return None
+        self._advance()
+        self._skip_trivia()
+        pattern: list = []
+        while not (self.current_token.is_kind(TokenKind.PUNCTUATION) and self.current_token.value == ")"):
+            if self.current_token.is_kind(TokenKind.OPERATOR) and self.current_token.value == "$":
+                self._advance()
+                self._skip_trivia()
+                if self.current_token.is_kind(TokenKind.PUNCTUATION) and self.current_token.value == "(":
+                    self._advance()
+                    self._skip_trivia()
+                    inner: list = []
+                    while not (self.current_token.is_kind(TokenKind.PUNCTUATION) and self.current_token.value == ")"):
+                        if self.current_token.is_kind(TokenKind.OPERATOR) and self.current_token.value == "$":
+                            self._advance()
+                            self._skip_trivia()
+                            if not self.current_token.is_kind(TokenKind.IDENTIFIER):
+                                return None
+                            capture_name = self.current_token.value
+                            self._advance()
+                            self._skip_trivia()
+                            fragment = "expr"
+                            if self.current_token.is_kind(TokenKind.OPERATOR) and self.current_token.value == ":":
+                                self._advance()
+                                self._skip_trivia()
+                                if self.current_token.is_kind(TokenKind.IDENTIFIER):
+                                    fragment = self.current_token.value
+                                    self._advance()
+                                    self._skip_trivia()
+                            inner.append(ast.MacroCapture(capture_name, fragment))
+                        if self.current_token.is_kind(TokenKind.PUNCTUATION) and self.current_token.value == ",":
+                            self._advance()
+                            self._skip_trivia()
+                            continue
+                        break
+                    if not (self.current_token.is_kind(TokenKind.PUNCTUATION) and self.current_token.value == ")"):
+                        return None
+                    self._advance()
+                    self._skip_trivia()
+                    separator = None
+                    operator = "*"
+                    if self.current_token.is_kind(TokenKind.PUNCTUATION) and self.current_token.value in (",", ";"):
+                        separator = self.current_token.value
+                        self._advance()
+                        self._skip_trivia()
+                    if self.current_token.is_kind(TokenKind.OPERATOR) and self.current_token.value in ("*", "+", "?"):
+                        operator = self.current_token.value
+                        self._advance()
+                        self._skip_trivia()
+                    pattern.append(ast.MacroPatternRepetition(inner, separator, operator))
+                else:
+                    if not self.current_token.is_kind(TokenKind.IDENTIFIER):
+                        return None
+                    capture_name = self.current_token.value
+                    self._advance()
+                    self._skip_trivia()
+                    fragment = "expr"
+                    if self.current_token.is_kind(TokenKind.OPERATOR) and self.current_token.value == ":":
+                        self._advance()
+                        self._skip_trivia()
+                        if self.current_token.is_kind(TokenKind.IDENTIFIER):
+                            fragment = self.current_token.value
+                            self._advance()
+                            self._skip_trivia()
+                    pattern.append(ast.MacroCapture(capture_name, fragment))
+            elif self.current_token.is_kind(TokenKind.PUNCTUATION) and self.current_token.value == ",":
+                self._advance()
+                self._skip_trivia()
+                continue
+            else:
+                return None
+        self._advance()  # consume ')'
+        self._skip_trivia()
+        if not (self.current_token.is_kind(TokenKind.PUNCTUATION) and self.current_token.value == "{"):
+            return None
+        self.macro_expansion_depth += 1
+        body = self.parse_block_statement()
+        self.macro_expansion_depth -= 1
+        if body is None:
+            return None
+        declaration = ast.MacroDeclarationStatement(name, [ast.MacroRule(pattern, body)])
+        self.macro_registry.register_user(declaration)
+        return declaration
+
     def parse_expression_statement(self) -> ast.ExpressionStatement | None:
         """Parse an expression statement: expression;"""
         expr = self.parse_expression()
@@ -1986,8 +2103,117 @@ class Parser:
 
         return self.parse_primary()
 
+    def _parse_macro_invocation(self) -> ast.Expression | None:
+        """Parse `$name(args...)`, or `$x` / `$(...),*` inside macro bodies."""
+        self._advance()  # consume '$'
+        self._skip_trivia()
+        if self.macro_expansion_depth > 0:
+            if self.current_token.is_kind(TokenKind.PUNCTUATION) and self.current_token.value == "(":
+                self._advance()
+                self._skip_trivia()
+                elements: list[ast.Expression] = []
+                while not (self.current_token.is_kind(TokenKind.PUNCTUATION) and self.current_token.value == ")"):
+                    if self.current_token.is_kind(TokenKind.OPERATOR) and self.current_token.value == "$":
+                        self._advance()
+                        self._skip_trivia()
+                        if not self.current_token.is_kind(TokenKind.IDENTIFIER):
+                            return None
+                        elements.append(ast.MacroVariableExpression(self.current_token.value))
+                        self._advance()
+                        self._skip_trivia()
+                    if self.current_token.is_kind(TokenKind.PUNCTUATION) and self.current_token.value == ",":
+                        self._advance()
+                        self._skip_trivia()
+                        continue
+                    break
+                if not (self.current_token.is_kind(TokenKind.PUNCTUATION) and self.current_token.value == ")"):
+                    return None
+                self._advance()
+                self._skip_trivia()
+                separator = None
+                operator = "*"
+                if self.current_token.is_kind(TokenKind.PUNCTUATION) and self.current_token.value in (",", ";"):
+                    separator = self.current_token.value
+                    self._advance()
+                    self._skip_trivia()
+                if self.current_token.is_kind(TokenKind.OPERATOR) and self.current_token.value in ("*", "+", "?"):
+                    operator = self.current_token.value
+                    self._advance()
+                    self._skip_trivia()
+                return ast.MacroRepetitionExpression(elements, separator, operator)
+            if self.current_token.is_kind(TokenKind.IDENTIFIER):
+                name = self.current_token.value
+                saved_pos = self.lexer.position
+                saved_eof = self.lexer.eof
+                saved_token = self.current_token
+                self._advance()
+                self._skip_trivia()
+                if not (self.current_token.is_kind(TokenKind.PUNCTUATION) and self.current_token.value == "("):
+                    return ast.MacroVariableExpression(name)
+                self.lexer.position = saved_pos
+                self.lexer.eof = saved_eof
+                self.current_token = saved_token
+        if not self.current_token.is_kind(TokenKind.IDENTIFIER):
+            return None
+        parts = [self.current_token.value]
+        self._advance()
+        while (
+            self.current_token.is_kind(TokenKind.OPERATOR)
+            and self.current_token.value == "::"
+        ):
+            self._advance()
+            self._skip_trivia()
+            if not self.current_token.is_kind(TokenKind.IDENTIFIER):
+                return None
+            parts.append(self.current_token.value)
+            self._advance()
+        self._skip_trivia()
+        if not (
+            self.current_token.is_kind(TokenKind.PUNCTUATION)
+            and self.current_token.value == "("
+        ):
+            return None
+        self._advance()  # consume '('
+        arguments: list[ast.Expression] = []
+        self._skip_trivia()
+        if not (
+            self.current_token.is_kind(TokenKind.PUNCTUATION)
+            and self.current_token.value == ")"
+        ):
+            while True:
+                argument = self.parse_expression()
+                if argument is None:
+                    return None
+                arguments.append(argument)
+                self._skip_trivia()
+                if (
+                    self.current_token.is_kind(TokenKind.PUNCTUATION)
+                    and self.current_token.value == ","
+                ):
+                    self._advance()
+                    self._skip_trivia()
+                    continue
+                break
+        self._skip_trivia()
+        if not (
+            self.current_token.is_kind(TokenKind.PUNCTUATION)
+            and self.current_token.value == ")"
+        ):
+            return None
+        self._advance()  # consume ')'
+        invocation = ast.MacroInvocationExpression(ast.NamePath(tuple(parts)), arguments)
+        invocation.expansion = self.macro_registry.expand(invocation)
+        return self.parse_postfix(invocation)
+
     def parse_primary(self) -> ast.Expression | None:
-        """Parse primary: literals, identifiers, calls, parens, lambdas."""
+        """Parse primary: literals, identifiers, calls, parens, lambdas, macros."""
+        # Macro invocation: $name(args...)
+        if (
+            self.current_token.is_kind(TokenKind.OPERATOR)
+            and self.current_token.value == "$"
+        ):
+            return self._parse_macro_invocation()
+
         # Lambda (function value): func name?(params) -> type { body }
         if (
             self.current_token.is_kind(TokenKind.KEYWORD)

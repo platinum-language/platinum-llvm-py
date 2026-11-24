@@ -33,6 +33,8 @@ from platinum.parser.ast import (
     TernaryExpression,
     AssignmentExpression,
     LambdaExpression,
+    MacroInvocationExpression,
+    MacroDeclarationStatement,
     Type,
     TupleType,
     FuncType,
@@ -95,6 +97,11 @@ class SemanticAnalyzer:
                 SymbolKind.TYPE,
                 resolved_type=type_value,
             )
+        scope.symbols["debug::print"] = Symbol(
+            "debug::print",
+            SymbolKind.FUNCTION,
+            resolved_type=SemanticType("function", arguments=(named("void"),)),
+        )
 
     def _diagnose(
         self,
@@ -220,6 +227,7 @@ class SemanticAnalyzer:
             InterfaceStatement: SymbolKind.INTERFACE,
             ClassStatement: SymbolKind.CLASS,
             DeclareFunctionStatement: SymbolKind.FUNCTION,
+            MacroDeclarationStatement: SymbolKind.MACRO,
         }
         return mapping.get(type(statement))
 
@@ -619,6 +627,11 @@ class SemanticAnalyzer:
                 return UNKNOWN
             self._diagnose(f"type '{object_type}' does not support indexing", source_path)
             return ERROR
+        if isinstance(expr, MacroInvocationExpression):
+            if expr.expansion is not None:
+                return self._infer_expression(expr.expansion, scope, source_path)
+            self._diagnose(f"unknown macro '${expr.name}'", source_path, expr)
+            return ERROR
         if isinstance(expr, CallExpression):
             return self._infer_call(expr, scope, source_path)
         return UNKNOWN
@@ -631,6 +644,10 @@ class SemanticAnalyzer:
         elif hasattr(expr.callee, "__dict__") and hasattr(expr.callee, "parts"):
             callee_type = UNKNOWN
             name = "::".join(expr.callee.parts)
+            if name == "debug::print":
+                for argument in expr.arguments:
+                    self._infer_expression(argument, scope, source_path)
+                return named("void")
             symbol = scope.lookup(name)
             if symbol is None:
                 symbol = scope.lookup(expr.callee.parts[-1])

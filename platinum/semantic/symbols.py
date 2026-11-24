@@ -19,6 +19,7 @@ class SymbolKind(str, Enum):
     FIELD = "field"
     PARAMETER = "parameter"
     TYPE_PARAMETER = "type_parameter"
+    MACRO = "macro"
 
 
 class ScopeKind(str, Enum):

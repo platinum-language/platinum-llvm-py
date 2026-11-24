@@ -488,7 +488,7 @@ class DeclarationAndErrorExhaustiveTests(unittest.TestCase):
             self.assertIsNotNone(r.error)
 
     def test_lexical_error_matrix(self):
-        for source in ("func f { return 1 $ 2; }", "func f {} @", "func f { let x='\\u{110000}'; }"):
+        for source in ("func f { return 1 ` 2; }", "func f {} @", "func f { let x='\\u{110000}'; }"):
             r = parse(source)
             self.assertIsNotNone(r.error)
 

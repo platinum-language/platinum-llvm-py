@@ -18,7 +18,7 @@ class TokenKind(str, Enum):
     
     
 OPERATORS = [
-    "+", "-", "*", "/", "=", "<", ">", "!", "&", "|", "%", "^", "~", "@",
+    "+", "-", "*", "/", "=", "<", ">", "!", "&", "|", "%", "^", "~", "@", "$",
     "==", "!=", "<=", ">=", "&&", "||",
     "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=",
     ">>", ">>=", "<<", "<<=", ">>>", ">>>=", "->", "?", ":", "::",
@@ -30,6 +30,7 @@ KEYWORDS = [
     "return", "break", "continue",
     "func", "class", "enum", "interface", "struct", "type",
     "let", "const", "mut",
+    "macro",
     "import", "from", "as",
     "pub", "priv", "prot", "public", "private", "protected",
 ]

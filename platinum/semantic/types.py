@@ -72,7 +72,7 @@ def are_compatible(left: SemanticType, right: SemanticType) -> bool:
             "i32", "i64", "u32", "u64", "usize", "isize"
         ):
             return True
-        if left.name in ("f32", "f64") and right.name in ("f32", "f64"):
+        if left.name in ("f8", "f16", "f32", "f64") and right.name in ("f8", "f16", "f32", "f64"):
             if left.name != right.name:
                 return False
             return True
@@ -112,6 +112,8 @@ BUILTIN_TYPES = {
     "u64": named("u64"),
     "usize": named("usize"),
     "isize": named("isize"),
+    "f8": named("f8"),
+    "f16": named("f16"),
     "f32": named("f32"),
     "f64": named("f64"),
     "bool": named("bool"),

@@ -12,6 +12,7 @@ from platinum.semantic import (
 )
 from platinum.debug import DebugReporter
 from platinum.project import ProjectLoader, LoadedModule, ProjectResult
+from platinum.macros import BUILTIN_MACROS, BuiltinMacro, DEBUG_PRINTER, DebugPrinter, MacroRegistry
 from platinum.parser.ast import (
     NamePath,
     Type,
@@ -63,6 +64,7 @@ from platinum.parser.ast import (
     BinaryOperator,
     TernaryExpression,
     CallExpression,
+    MacroInvocationExpression,
 )
 
 __all__ = [
@@ -86,6 +88,8 @@ __all__ = [
     "SemanticType", "BUILTIN_TYPES",
     "DebugReporter",
     "ProjectLoader", "LoadedModule", "ProjectResult",
+    "MacroInvocationExpression",
+    "BUILTIN_MACROS", "BuiltinMacro", "DEBUG_PRINTER", "DebugPrinter", "MacroRegistry",
 ]
 code = r"""
 import std;

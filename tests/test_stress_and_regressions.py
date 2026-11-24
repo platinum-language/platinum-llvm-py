@@ -116,7 +116,7 @@ class LexerStressTests(unittest.TestCase):
                     self.assertIn(results[0].token.kind, (TokenKind.COMMENT, TokenKind.EOF))
 
     def test_recovery_matrix(self):
-        for value in ("a$b", "a$b", "a\\b", "`a`"):
+        for value in ("a`b", "a`b", "a\\b", "`a`"):
             with self.subTest(value=value):
                 results = list(Lexer(Source("<test>", value)))
                 self.assertTrue(any(r.error for r in results))
@@ -524,7 +524,7 @@ class ErrorRecoveryMatrixTests(unittest.TestCase):
                 self.assertIsNotNone(r.error)
 
     def test_lexical_error_matrix(self):
-        cases = ("func f { return 1 $ 2; }", "func f {} @", "func f { let x = '\\u{110000}'; }")
+        cases = ("func f { return 1 ` 2; }", "func f {} @", "func f { let x = '\\u{110000}'; }")
         for source in cases:
             with self.subTest(source=source):
                 r = parse(source)

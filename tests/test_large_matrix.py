@@ -145,7 +145,7 @@ class LexerLargeMatrixTests(unittest.TestCase):
                 self.assertEqual(len(eof), 1)
 
     def test_recovery_matrix(self):
-        for value in ("a$b", "a\\b", "`x`", "a$b$c"):
+        for value in ("a`b", "a\\b", "`x`", "a`b`c"):
             with self.subTest(value=value):
                 results = tokenize(value)
                 self.assertTrue(any(r.error for r in results))
@@ -459,7 +459,7 @@ class DeclarationAndErrorMatrixTests(unittest.TestCase):
                 self.assertIsNotNone(r.error)
 
     def test_lexical_error_matrix(self):
-        cases = ["func f { return 1 $ 2; }", "func f {} @", "func f { let x='\\u{110000}'; }"]
+        cases = ["func f { return 1 ` 2; }", "func f {} @", "func f { let x='\\u{110000}'; }"]
         for source in cases:
             with self.subTest(source=source):
                 r = parse(source)

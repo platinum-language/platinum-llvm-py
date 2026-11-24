@@ -44,6 +44,15 @@ from platinum.parser.ast.unary_expression import UnaryExpression, UnaryOperator
 from platinum.parser.ast.binary_expression import BinaryExpression, BinaryOperator
 from platinum.parser.ast.ternary_expression import TernaryExpression
 from platinum.parser.ast.call_expression import CallExpression
+from platinum.parser.ast.macro_expression import MacroInvocationExpression
+from platinum.parser.ast.macro_declaration import (
+    MacroCapture,
+    MacroPatternRepetition,
+    MacroRule,
+    MacroDeclarationStatement,
+    MacroVariableExpression,
+    MacroRepetitionExpression,
+)
 
 __all__ = [
     "NamePath",
@@ -96,4 +105,11 @@ __all__ = [
     "BinaryOperator",
     "TernaryExpression",
     "CallExpression",
+    "MacroInvocationExpression",
+    "MacroCapture",
+    "MacroPatternRepetition",
+    "MacroRule",
+    "MacroDeclarationStatement",
+    "MacroVariableExpression",
+    "MacroRepetitionExpression",
 ]

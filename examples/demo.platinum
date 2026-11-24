@@ -92,7 +92,10 @@ func main -> i32 {
     let nothing = null;
 
     const PI: f64 = 3.14f64;
+    let half: f16 = 1.0f16;
+    let tiny: f8 = 0.5f8;
     mut counter: i32 = 0;
+    $print("debug printer", 42);
 
     # Arithmetic, bitwise, shift operators and precedence
     let arith: i32 = 1 + 2 * 3 - 4 / 2 % 3;

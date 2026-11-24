@@ -191,7 +191,7 @@ class LexerEdgeCaseTests(unittest.TestCase):
         self.assertEqual(results[0].token.value, ">>>")
 
     def test_unexpected_dollar_recovered(self):
-        results = list(Lexer(Source("<test>", "a$b")))
+        results = list(Lexer(Source("<test>", "a`b")))
         self.assertIsNotNone(results[1].error)
         self.assertEqual(results[2].token.kind, TokenKind.IDENTIFIER)
 
@@ -835,12 +835,12 @@ class ParserEdgeCaseTests(unittest.TestCase):
         self.assertIsNotNone(r.error)
 
     def test_lexical_error_in_module(self):
-        r = parse("func f { return 1 $ 2; }")
+        r = parse("func f { return 1 ` 2; }")
         self.assertIsNotNone(r.error)
         self.assertIn("Lexical error", r.error)
 
     def test_lexical_error_trailing_module(self):
-        r = parse("func f {} $")
+        r = parse("func f {} `")
         self.assertIsNotNone(r.error)
         self.assertIn("Lexical error", r.error)
 

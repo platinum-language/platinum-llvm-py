@@ -31,7 +31,7 @@ class LexerTests(unittest.TestCase):
         self.assertEqual((by_value[";"].line, by_value[";"].column), (2, 9))
 
     def test_lexer_error_carries_position(self) -> None:
-        results = self.tokenize("let x = $\n")
+        results = self.tokenize("let x = `\n")
         error = next(r for r in results if r.error)
         self.assertEqual((error.line, error.column), (1, 9))
 
@@ -64,12 +64,12 @@ class LexerTests(unittest.TestCase):
         self.assertEqual(results[0].token.value, "\r\n\t")
 
     def test_reports_unexpected_characters_and_continues(self) -> None:
-        results = self.tokenize("a$b")
+        results = self.tokenize("a`b")
 
         self.assertEqual(results[0].token.kind, TokenKind.IDENTIFIER)
         self.assertEqual(results[0].token.value, "a")
         self.assertIsNone(results[1].token)
-        self.assertEqual(results[1].error, "Unexpected character: $")
+        self.assertEqual(results[1].error, "Unexpected character: `")
         self.assertEqual(results[2].token.kind, TokenKind.IDENTIFIER)
         self.assertEqual(results[2].token.value, "b")
 
@@ -245,12 +245,12 @@ class LexerTests(unittest.TestCase):
         )
 
     def test_recovers_after_multiple_unexpected_characters(self) -> None:
-        results = self.tokenize("a$b$c")
+        results = self.tokenize("a`b`c")
 
         self.assertEqual(results[0].token.value, "a")
-        self.assertEqual(results[1].error, "Unexpected character: $")
+        self.assertEqual(results[1].error, "Unexpected character: `")
         self.assertEqual(results[2].token.value, "b")
-        self.assertEqual(results[3].error, "Unexpected character: $")
+        self.assertEqual(results[3].error, "Unexpected character: `")
         self.assertEqual(results[4].token.value, "c")
 
     def test_block_comment_ends_at_first_closing_marker(self) -> None:

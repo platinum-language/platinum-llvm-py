@@ -12,7 +12,7 @@ from platinum.lexer.source import Source
 
 
 WHITESPACE_CHARS = " \t\r\n\v\f"
-OPERATOR_CHARS = "+-*/=<>!&|%^:?~@"
+OPERATOR_CHARS = "+-*/=<>!&|%^:?~@$"
 PUNCTUATION_CHARS = ".,;(){}[]"
 
 _DIGITS = r"[0-9](?:_?[0-9])*"

@@ -376,7 +376,7 @@ class ExpressionStressTests(unittest.TestCase):
 
 class ErrorRecoveryStressTests(unittest.TestCase):
     def test_many_unexpected_characters(self):
-        source = " ".join("$" for _ in range(500))
+        source = " ".join("`" for _ in range(500))
         r = parse(source)
         self.assertIsNotNone(r.error)
 

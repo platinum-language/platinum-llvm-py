@@ -72,6 +72,27 @@ class ProjectLoaderTests(unittest.TestCase):
             self.assertFalse(result.ok)
             self.assertTrue(any("no public export 'missing'" in d.message for d in result.errors))
 
+    def test_import_user_macro(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write(root, "lib.platinum", "pub macro log($($v:expr),*) { $print($($v),*); }")
+            self._write(root, "main.platinum", "from lib import log;\nfunc main() -> i32 { $log(1, \"x\", true); return 0; }")
+            result = ProjectLoader(root).load("main.platinum")
+            self.assertTrue(result.ok, "\n".join(str(d) for d in result.errors))
+            main = result.modules["main"]
+            invocation = main.node.statements.statements[-1].body.statements[0].expression
+            self.assertIsNotNone(invocation.expansion)
+            self.assertEqual(invocation.expansion.callee.parts, ("debug", "print"))
+            self.assertEqual(len(invocation.expansion.arguments), 3)
+
+    def test_import_user_macro_with_alias(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write(root, "lib.platinum", "pub macro log($($v:expr),*) { $print($($v),*); }")
+            self._write(root, "main.platinum", "from lib import log as lg;\nfunc main() -> i32 { $lg(1, 2); return 0; }")
+            result = ProjectLoader(root).load("main.platinum")
+            self.assertTrue(result.ok, "\n".join(str(d) for d in result.errors))
+
     def test_private_export_is_not_visible(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
