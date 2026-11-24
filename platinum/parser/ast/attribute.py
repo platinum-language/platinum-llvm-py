@@ -4,11 +4,11 @@ from platinum.parser.ast.expression import Expression
 
 
 class Attribute(Node):
-    """A Rust-style macro attribute such as ``@derive(Debug, Clone)``.
+    """A macro-style attribute such as ``@tag(Debug)``.
 
     Examples:
         ``@inline`` parses to ``Attribute(NamePath(("inline",)))`` with no arguments.
-        ``@derive(Debug)`` parses to ``Attribute(NamePath(("derive",)), [NameExpression(Debug)])``.
+        ``@tag(Debug)`` parses to ``Attribute(NamePath(("tag",)), [NameExpression(Debug)])``.
     """
 
     name: NamePath

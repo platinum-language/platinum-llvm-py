@@ -11,10 +11,14 @@ class CallExpression(Expression):
         Arguments may themselves be lambdas: ``apply(func(x: i32) -> i32 { return x; }, 1)``.
     """
 
-    callee: NamePath
+    callee: NamePath | Expression
     arguments: list[Expression]
 
-    def __init__(self, callee: NamePath, arguments: list[Expression] | None = None) -> None:
+    def __init__(
+        self,
+        callee: NamePath | Expression,
+        arguments: list[Expression] | None = None,
+    ) -> None:
         self.callee = callee
         self.arguments = arguments if arguments is not None else []
 

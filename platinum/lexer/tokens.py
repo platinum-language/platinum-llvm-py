@@ -35,9 +35,17 @@ KEYWORDS = [
 ]
 
 class Token:
-    def __init__(self, kind: TokenKind, value: str | None = None) -> None:
+    def __init__(
+        self,
+        kind: TokenKind,
+        value: str | None = None,
+        line: int = 0,
+        column: int = 0,
+    ) -> None:
         self.kind = kind
         self.value = value
+        self.line = line
+        self.column = column
 
     def __repr__(self) -> str:
         return f"Token(kind={self.kind}, value={self.value!r})"

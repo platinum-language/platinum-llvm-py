@@ -37,6 +37,8 @@ from platinum.parser.ast.do_while_statement import DoWhileStatement
 from platinum.parser.ast.expression import Expression
 from platinum.parser.ast.literal_expression import LiteralExpression
 from platinum.parser.ast.name_expression import NameExpression
+from platinum.parser.ast.member_expression import MemberExpression
+from platinum.parser.ast.index_expression import IndexExpression
 from platinum.parser.ast.assignment_expression import AssignmentExpression, AssignmentOperator
 from platinum.parser.ast.unary_expression import UnaryExpression, UnaryOperator
 from platinum.parser.ast.binary_expression import BinaryExpression, BinaryOperator
@@ -84,6 +86,8 @@ __all__ = [
     "Expression",
     "LiteralExpression",
     "NameExpression",
+    "MemberExpression",
+    "IndexExpression",
     "AssignmentExpression",
     "AssignmentOperator",
     "UnaryExpression",

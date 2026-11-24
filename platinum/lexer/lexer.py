@@ -18,7 +18,7 @@ PUNCTUATION_CHARS = ".,;(){}[]"
 _DIGITS = r"[0-9](?:_?[0-9])*"
 # Numeric patterns allow underscores only between digits.
 _DECIMAL_NUMBER = re.compile(
-    rf"(?:{_DIGITS}(?:\.{_DIGITS})?|\.{_DIGITS})(?:[eE][+-]?{_DIGITS})?"
+    rf"(?:{_DIGITS}(?:\.{_DIGITS}|\.?)?|\.{_DIGITS})(?:[eE][+-]?{_DIGITS})?"
 )
 _INTEGER_SUFFIX = re.compile(r"[iu](?:[0-9]+|size)", re.IGNORECASE)
 _FLOAT_SUFFIX = re.compile(r"[fF][0-9]+")
@@ -79,6 +79,8 @@ class LexerResult:
 
     token: Token | None = None
     error: str | None = None
+    line: int = 0
+    column: int = 0
 
 
 class Lexer:
@@ -127,7 +129,27 @@ class Lexer:
         """
         return self
 
+    def _location_at(self, position: int) -> tuple[int, int]:
+        """Return 1-based (line, column) for a source offset."""
+        text = self.source.source_code
+        line = text.count("\n", 0, position) + 1
+        last_newline = text.rfind("\n", 0, position)
+        column = position - last_newline
+        return line, column
+
     def __next__(self) -> LexerResult:
+        """Scan, return, and annotate the next token/error with source position."""
+        start = self.position
+        result = self._scan_next()
+        line, column = self._location_at(start)
+        result.line = line
+        result.column = column
+        if result.token is not None:
+            result.token.line = line
+            result.token.column = column
+        return result
+
+    def _scan_next(self) -> LexerResult:
         """Scan and return the next token or lexical error.
 
         Returns:
@@ -301,6 +323,24 @@ class Lexer:
             return LexerResult(error=f"Invalid number: {self.source.source_code[start:self.position]}")
 
         self.position = number_match.end()
+        if (
+            self.position < len(self.source.source_code)
+            and self.source.source_code[self.position] == "."
+        ):
+            malformed = self.source.source_code[start:]
+            while (
+                self.position < len(self.source.source_code)
+                and (_is_identifier_part(self.source.source_code[self.position]) or self.source.source_code[self.position] == ".")
+            ):
+                self.position += 1
+            return LexerResult(error=f"Invalid number: {self.source.source_code[start:self.position]}")
+        if (
+            self.position < len(self.source.source_code)
+            and self.source.source_code[self.position] == "."
+        ):
+            malformed = self.source.source_code[start:]
+            self.position = len(self.source.source_code)
+            return LexerResult(error=f"Invalid number: {malformed}")
         is_float = "." in number_match.group() or "e" in number_match.group().lower()
 
         suffix_match = _FLOAT_SUFFIX.match(self.source.source_code, self.position)

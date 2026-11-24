@@ -8,6 +8,8 @@ from platinum.parser import ast
 class ParserResult:
     node: ast.Node | None = None
     error: str | None = None
+    line: int = 0
+    column: int = 0
 
 
 _ASSIGNMENT_OPERATORS = {
@@ -35,7 +37,7 @@ class Parser:
         self.source_path = source.source_path
         self.lexer = Lexer(source)
         self.module = module
-        self.lexer_errors: list[str] = []
+        self.lexer_errors: list[LexerResult] = []
         self.current_token: Token = Token(TokenKind.EOF)
         self._advance()
 
@@ -43,10 +45,20 @@ class Parser:
         """Advance to the next token. Returns the LexerResult."""
         result = next(self.lexer)
         if result.error is not None:
-            self.lexer_errors.append(result.error)
+            self.lexer_errors.append(result)
         if result.token is not None:
             self.current_token = result.token
         return result
+
+    def _mark_span(self, node: ast.Node | None, start_token: Token) -> ast.Node | None:
+        """Attach the current source span to an AST node."""
+        if node is None:
+            return None
+        node.line = start_token.line
+        node.column = start_token.column
+        node.end_line = self.current_token.line
+        node.end_column = self.current_token.column
+        return node
 
     def parse(self) -> ParserResult:
         """Parse the entire source and return a ModuleStatement."""
@@ -59,30 +71,41 @@ class Parser:
             if self.current_token.is_kind(TokenKind.EOF):
                 break
             if self.lexer_errors:
-                return ParserResult(None, f"Lexical error: {self.lexer_errors[0]}")
+                first = self.lexer_errors[0]
+                return ParserResult(None, f"Lexical error: {first.error}", first.line, first.column)
 
             if (
                 self.current_token.is_kind(TokenKind.KEYWORD)
                 and self.current_token.value in ("import", "from")
             ):
+                import_start = self.current_token
                 import_stmt = self.parse_import_statement()
                 if import_stmt is None:
-                    return ParserResult(None, "Failed to parse import statement")
-                imports.append(import_stmt)
+                    return ParserResult(
+                        None,
+                        "Failed to parse import statement",
+                        self.current_token.line,
+                        self.current_token.column,
+                    )
+                imports.append(self._mark_span(import_stmt, import_start))
                 continue
 
             statement = self.parse_statement()
             if statement is None:
                 if self.lexer_errors:
-                    return ParserResult(None, f"Lexical error: {self.lexer_errors[0]}")
+                    first = self.lexer_errors[0]
+                    return ParserResult(None, f"Lexical error: {first.error}", first.line, first.column)
                 return ParserResult(
                     None,
                     f"Unexpected token: {self.current_token.kind.name} = {self.current_token.value!r}",
+                    self.current_token.line,
+                    self.current_token.column,
                 )
             statements.append(statement)
 
         if self.lexer_errors:
-            return ParserResult(None, f"Lexical error: {self.lexer_errors[0]}")
+            first = self.lexer_errors[0]
+            return ParserResult(None, f"Lexical error: {first.error}", first.line, first.column)
 
         # Create block statement from all statements
         block = ast.BlockStatement(statements)
@@ -103,7 +126,7 @@ class Parser:
         return "pub"
 
     def _parse_attributes(self) -> list[ast.Attribute]:
-        """Parse Rust-style attributes: @name or @name(args...), e.g. @derive(Debug)."""
+        """Parse attributes: @name or @name(args...). Examples: @inline, @tag(name)."""
         attributes: list[ast.Attribute] = []
         while (
             self.current_token.is_kind(TokenKind.OPERATOR)
@@ -187,6 +210,12 @@ class Parser:
         return statement
 
     def parse_statement(self) -> ast.Statement | None:
+        """Parse a statement and attach its source span."""
+        start_token = self.current_token
+        statement = self._parse_statement_inner()
+        return self._mark_span(statement, start_token)
+
+    def _parse_statement_inner(self) -> ast.Statement | None:
         """Parse a single statement, including optional visibility and @attributes."""
         # Skip whitespace and comments
         while (
@@ -326,11 +355,12 @@ class Parser:
 
         # Expect semicolon
         self._skip_trivia()
-        if (
+        if not (
             self.current_token.is_kind(TokenKind.PUNCTUATION)
             and self.current_token.value == ";"
         ):
-            self._advance()
+            return None
+        self._advance()
 
         return ast.ImportStatement(module_path, alias)
 
@@ -365,12 +395,28 @@ class Parser:
         self._skip_trivia()
 
         names: list[str] = []
+        aliases: dict[str, str] = {}
         while True:
             if not self.current_token.is_kind(TokenKind.IDENTIFIER):
                 return None
-            names.append(self.current_token.value)
+            imported_name = self.current_token.value
+            names.append(imported_name)
             self._advance()
             self._skip_trivia()
+            if (
+                self.current_token.is_kind(TokenKind.KEYWORD)
+                and self.current_token.value == "as"
+            ):
+                self._advance()
+                self._skip_trivia()
+                if not self.current_token.is_kind(TokenKind.IDENTIFIER):
+                    return None
+                alias_name = self.current_token.value
+                if alias_name in aliases.values() or alias_name in names[:-1]:
+                    return None
+                aliases[imported_name] = alias_name
+                self._advance()
+                self._skip_trivia()
             if (
                 self.current_token.is_kind(TokenKind.PUNCTUATION)
                 and self.current_token.value == ","
@@ -381,13 +427,18 @@ class Parser:
             break
 
         self._skip_trivia()
-        if (
+        if not (
             self.current_token.is_kind(TokenKind.PUNCTUATION)
             and self.current_token.value == ";"
         ):
-            self._advance()
+            return None
+        self._advance()
 
-        return ast.ImportStatement(ast.NamePath(tuple(parts)), names=tuple(names))
+        return ast.ImportStatement(
+            ast.NamePath(tuple(parts)),
+            names=tuple(names),
+            aliases=aliases,
+        )
 
     def _parse_function_header(self) -> tuple[str, ast.FuncParams, ast.Type | None, tuple[str, ...]] | None:
         """Parse 'func name<T>? (params) -> type' (current token is 'func')."""
@@ -531,6 +582,12 @@ class Parser:
         return ast.FuncParams(positional, default)
 
     def parse_type(self) -> ast.Type | None:
+        """Parse a type and attach its source span."""
+        start_token = self.current_token
+        result = self._parse_type_inner()
+        return self._mark_span(result, start_token)
+
+    def _parse_type_inner(self) -> ast.Type | None:
         """Parse a type, including union types: ``A | B | C``.
 
         Union binds loosest: ``*A | B`` is ``(*A) | B``, not ``*(A | B)``.
@@ -1087,11 +1144,12 @@ class Parser:
             self._skip_trivia()
 
         # Expect semicolon
-        if (
+        if not (
             self.current_token.is_kind(TokenKind.PUNCTUATION)
             and self.current_token.value == ";"
         ):
-            self._advance()
+            return None
+        self._advance()
 
         return ast.BreakStatement(label)
 
@@ -1107,11 +1165,12 @@ class Parser:
             self._skip_trivia()
 
         # Expect semicolon
-        if (
+        if not (
             self.current_token.is_kind(TokenKind.PUNCTUATION)
             and self.current_token.value == ";"
         ):
-            self._advance()
+            return None
+        self._advance()
 
         return ast.ContinueStatement(label)
 
@@ -1199,41 +1258,28 @@ class Parser:
         if type_parameters is None:
             return None
 
-        base: ast.NamePath | None = None
-        base_arguments: tuple[ast.Type, ...] = ()
+        bases: list[tuple[ast.NamePath, tuple[ast.Type, ...]]] = []
         if (
             self.current_token.is_kind(TokenKind.OPERATOR)
             and self.current_token.value == ":"
         ):
             self._advance()  # consume ':'
             self._skip_trivia()
-            if not self.current_token.is_kind(TokenKind.IDENTIFIER):
-                return None
-            parts = [self.current_token.value]
-            self._advance()
-            while (
-                self.current_token.is_kind(TokenKind.OPERATOR)
-                and self.current_token.value == "::"
-            ):
-                self._advance()  # consume '::'
-                self._skip_trivia()
+            while True:
                 if not self.current_token.is_kind(TokenKind.IDENTIFIER):
                     return None
-                parts.append(self.current_token.value)
-                self._advance()
-            self._skip_trivia()
-            if (
-                self.current_token.is_kind(TokenKind.OPERATOR)
-                and self.current_token.value == "<"
-            ):
-                self._advance()  # consume '<'
+                base_path = self._parse_name_path()
+                if base_path is None:
+                    return None
                 self._skip_trivia()
-                args: list[ast.Type] = []
-                if not (
+                base_arguments: tuple[ast.Type, ...] = ()
+                if (
                     self.current_token.is_kind(TokenKind.OPERATOR)
-                    and self.current_token.value is not None
-                    and set(self.current_token.value) == {">"}
+                    and self.current_token.value == "<"
                 ):
+                    self._advance()
+                    self._skip_trivia()
+                    args: list[ast.Type] = []
                     while True:
                         arg = self.parse_type()
                         if arg is None:
@@ -1248,16 +1294,36 @@ class Parser:
                             self._skip_trivia()
                             continue
                         break
-                if not self._consume_generic_closers(1):
-                    return None
-                base_arguments = tuple(args)
-            base = ast.NamePath(tuple(parts))
-            self._skip_trivia()
+                    if not self._consume_generic_closers(1):
+                        return None
+                    base_arguments = tuple(args)
+                bases.append((base_path, base_arguments))
+                self._skip_trivia()
+                if (
+                    self.current_token.is_kind(TokenKind.PUNCTUATION)
+                    and self.current_token.value == ","
+                ):
+                    self._advance()
+                    self._skip_trivia()
+                    continue
+                break
+            base = bases[0][0] if bases else None
+            base_arguments = bases[0][1] if bases else ()
+        else:
+            base = None
+            base_arguments = ()
 
         body = self.parse_block_statement()
         if body is None:
             return None
-        return ast.ClassStatement(name, body, base, type_parameters, base_arguments)
+        return ast.ClassStatement(
+            name,
+            body,
+            base,
+            type_parameters,
+            base_arguments,
+            bases,
+        )
 
     def parse_struct_statement(self) -> ast.StructStatement | None:
         """Parse: struct Name { field: Type, ... }"""
@@ -1287,6 +1353,14 @@ class Parser:
             ):
                 self._advance()  # consume '}'
                 break
+            mutable = False
+            if (
+                self.current_token.is_kind(TokenKind.KEYWORD)
+                and self.current_token.value in ("mut", "let", "const")
+            ):
+                mutable = self.current_token.value in ("mut",)
+                self._advance()
+                self._skip_trivia()
             if not self.current_token.is_kind(TokenKind.IDENTIFIER):
                 return None
             field_name = self.current_token.value
@@ -1302,7 +1376,7 @@ class Parser:
             field_type = self.parse_type()
             if field_type is None:
                 return None
-            fields.append(ast.Field(field_name, field_type))
+            fields.append(ast.Field(field_name, field_type, mutable))
             self._skip_trivia()
             if (
                 self.current_token.is_kind(TokenKind.PUNCTUATION)
@@ -1439,7 +1513,7 @@ class Parser:
                 break
             return None
 
-        enum_stmt = ast.EnumStatement(name, variants)
+        enum_stmt = ast.EnumStatement(name, variants, path)
         enum_stmt.type_parameters = type_parameters
         return enum_stmt
 
@@ -1516,11 +1590,12 @@ class Parser:
             return None
         self._skip_trivia()
 
-        if (
+        if not (
             self.current_token.is_kind(TokenKind.PUNCTUATION)
             and self.current_token.value == ";"
         ):
-            self._advance()
+            return None
+        self._advance()
 
         return ast.TypeAliasStatement(name, aliased_type)
 
@@ -1548,11 +1623,12 @@ class Parser:
             return None
         self._skip_trivia()
 
-        if (
+        if not (
             self.current_token.is_kind(TokenKind.PUNCTUATION)
             and self.current_token.value == ";"
         ):
-            self._advance()
+            return None
+        self._advance()
 
         return ast.DoWhileStatement(body, condition, label)
 
@@ -1576,6 +1652,12 @@ class Parser:
         return ast.ExpressionStatement(expr)
 
     def parse_expression(self) -> ast.Expression | None:
+        """Parse an expression and attach its source span."""
+        start_token = self.current_token
+        result = self._parse_expression_inner()
+        return self._mark_span(result, start_token)
+
+    def _parse_expression_inner(self) -> ast.Expression | None:
         """Parse an expression (entry point for expression parsing)."""
         return self.parse_assignment()
 
@@ -1592,6 +1674,8 @@ class Parser:
         ):
             if not (
                 isinstance(left, ast.NameExpression)
+                or isinstance(left, ast.MemberExpression)
+                or isinstance(left, ast.IndexExpression)
                 or (
                     isinstance(left, ast.UnaryExpression)
                     and left.operator is ast.UnaryOperator.POINTER_DEREFERENCE
@@ -2012,9 +2096,11 @@ class Parser:
                     return None
                 self._advance()  # consume ')'
 
-                return ast.CallExpression(path, arguments)
+                expr = ast.CallExpression(path, arguments)
+                return self.parse_postfix(expr)
 
-            return ast.NameExpression(path)
+            expr = ast.NameExpression(path)
+            return self.parse_postfix(expr)
 
         # Parenthesized expression
         if (
@@ -2032,10 +2118,79 @@ class Parser:
                 and self.current_token.value == ")"
             ):
                 self._advance()  # consume ')'
-                return expr
+                return self.parse_postfix(expr)
             return None
 
         return None
+
+    def parse_postfix(self, expr: ast.Expression) -> ast.Expression | None:
+        """Parse postfix call/member/index: f(), object.member, array[index]."""
+        while True:
+            self._skip_trivia()
+            if (
+                self.current_token.is_kind(TokenKind.PUNCTUATION)
+                and self.current_token.value == "("
+            ):
+                self._advance()
+                self._skip_trivia()
+                arguments: list[ast.Expression] = []
+                if not (
+                    self.current_token.is_kind(TokenKind.PUNCTUATION)
+                    and self.current_token.value == ")"
+                ):
+                    while True:
+                        argument = self.parse_expression()
+                        if argument is None:
+                            return None
+                        arguments.append(argument)
+                        self._skip_trivia()
+                        if (
+                            self.current_token.is_kind(TokenKind.PUNCTUATION)
+                            and self.current_token.value == ","
+                        ):
+                            self._advance()
+                            self._skip_trivia()
+                            continue
+                        break
+                if not (
+                    self.current_token.is_kind(TokenKind.PUNCTUATION)
+                    and self.current_token.value == ")"
+                ):
+                    return None
+                self._advance()
+                expr = ast.CallExpression(expr, arguments)
+                continue
+            if (
+                self.current_token.is_kind(TokenKind.PUNCTUATION)
+                and self.current_token.value == "."
+            ):
+                self._advance()
+                self._skip_trivia()
+                if not self.current_token.is_kind(TokenKind.IDENTIFIER):
+                    return None
+                member = self.current_token.value
+                self._advance()
+                expr = ast.MemberExpression(expr, member)
+                continue
+            if (
+                self.current_token.is_kind(TokenKind.PUNCTUATION)
+                and self.current_token.value == "["
+            ):
+                self._advance()
+                self._skip_trivia()
+                index = self.parse_expression()
+                if index is None:
+                    return None
+                self._skip_trivia()
+                if not (
+                    self.current_token.is_kind(TokenKind.PUNCTUATION)
+                    and self.current_token.value == "]"
+                ):
+                    return None
+                self._advance()
+                expr = ast.IndexExpression(expr, index)
+                continue
+            return expr
 
     def _skip_trivia(self) -> None:
         """Skip whitespace and comment tokens."""

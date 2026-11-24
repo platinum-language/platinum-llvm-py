@@ -41,7 +41,7 @@ struct Point {
     y: f64,
 }
 
-interface Shape {
+interface ShapeContract {
     func area() -> f64;
     func describe() -> std::string;
 }
@@ -51,8 +51,8 @@ class Shape {
     pub func describe() -> std::string { return "shape"; }
 }
 
-@derive(Debug, Clone)
-pub class Circle : Shape {
+@tag(Circle)
+pub class Circle : Shape, ShapeContract {
     priv let radius: f64;
     prot let scale: f64;
 
@@ -107,7 +107,7 @@ func main -> i32 {
     } else {
         io::println("something else");
     }
-    if dec > 100 return;
+    if dec > 100 return 1;
     if flag std::print("flag set"); else io::println("no flag");
 
     # Ternary (right-associative)
@@ -132,8 +132,8 @@ func main -> i32 {
     counter &= 0xFF;
     counter |= 0x10;
     counter ^= 0x01;
-    let a: i32 = 0;
-    let b: i32 = 0;
+    mut a: i32 = 0;
+    mut b: i32 = 0;
     a = b = 5;
 
     # Constructor-like call and enum path
@@ -177,7 +177,7 @@ func main -> i32 {
 
     # Labeled loops: 'name before the loop keyword, break/continue 'name to target it
     'outer while counter < 100 {
-        'inner for (let i: i32 = 0; i < 5; i = i + 1) {
+        'inner for (mut i: i32 = 0; i < 5; i = i + 1) {
             if i == 2 { continue 'inner; }
             if counter == 42 { break 'outer; }
         }
@@ -190,7 +190,7 @@ func main -> i32 {
     } while counter > 0;
 
     # C-style for
-    for (let i: i32 = 0; i < 5; i = i + 1) {
+    for (mut i: i32 = 0; i < 5; i = i + 1) {
         io::println(i);
     }
 

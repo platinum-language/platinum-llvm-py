@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from platinum.parser.ast.statement import Statement
 from platinum.parser.ast.type import Type
 from platinum.parser.ast.expression import Expression
+from platinum.parser.ast.name_path import NamePath
 
 
 @dataclass
@@ -34,10 +35,17 @@ class EnumStatement(Statement):
     """
 
     name: str
+    path: NamePath | None
     variants: list[EnumVariant]
 
-    def __init__(self, name: str, variants: list[EnumVariant] | None = None) -> None:
+    def __init__(
+        self,
+        name: str,
+        variants: list[EnumVariant] | None = None,
+        path: NamePath | None = None,
+    ) -> None:
         self.name = name
+        self.path = path
         self.variants = variants if variants is not None else []
 
     def __str__(self) -> str:

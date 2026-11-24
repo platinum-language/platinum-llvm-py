@@ -5,7 +5,7 @@ class Statement(Node):
     """Base class for all statements.
 
     Every statement may carry a visibility modifier (``pub``, ``priv``,
-    ``prot``; default ``pub``) and Rust-style attributes (``@derive(...)``).
+    ``prot``; default ``pub``) and attributes (``@tag(...)``).
     The parser rebinds these per instance; the class-level defaults are
     never mutated in place.
     """

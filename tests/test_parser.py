@@ -11,6 +11,12 @@ class ParserTests(unittest.TestCase):
         parser = Parser(Source(source_path="<test>", source_code=source), module=True)
         return parser.parse()
 
+    def test_parse_error_carries_position(self) -> None:
+        result = self.parse("func f {\n  return 1 $\n}")
+        self.assertIsNotNone(result.error)
+        self.assertEqual(result.line, 2)
+        self.assertEqual(result.column, 12)
+
     def test_parse_empty_module(self) -> None:
         result = self.parse("")
         self.assertIsNone(result.error)
@@ -429,6 +435,28 @@ func main -> i32 {
         self.assertEqual(imp.names, ("print", "read"))
         self.assertIsNone(imp.alias)
 
+    def test_parse_from_import_item_aliases(self) -> None:
+        result = self.parse("from lib import a as A, b as B;")
+        self.assertIsNone(result.error)
+        imp = result.node.imports[0]
+        self.assertEqual(imp.names, ("a", "b"))
+        self.assertEqual(imp.aliases, {"a": "A", "b": "B"})
+
+    def test_parse_from_import_mixed_aliases(self) -> None:
+        result = self.parse("from lib import a, b as B, c;")
+        self.assertIsNone(result.error)
+        imp = result.node.imports[0]
+        self.assertEqual(imp.names, ("a", "b", "c"))
+        self.assertEqual(imp.aliases, {"b": "B"})
+
+    def test_parse_from_import_alias_missing_name(self) -> None:
+        result = self.parse("from lib import a as ;")
+        self.assertIsNotNone(result.error)
+
+    def test_parse_from_import_duplicate_alias(self) -> None:
+        result = self.parse("from lib import a as X, b as X;")
+        self.assertIsNotNone(result.error)
+
     def test_parse_class_statement(self) -> None:
         source = 'class Circle { let radius: f64; func area() -> f64 { return 1.0f64; } }'
         result = self.parse(source)
@@ -701,6 +729,20 @@ func main -> i32 {
         cls = result.node.statements.statements[0]
         self.assertEqual(cls.type_parameters, ("T",))
 
+    def test_parse_class_multiple_bases(self) -> None:
+        result = self.parse("class Circle : Shape, ShapeContract {}")
+        self.assertIsNone(result.error)
+        cls = result.node.statements.statements[0]
+        self.assertEqual([str(path) for path, _ in cls.bases], ["Shape", "ShapeContract"])
+        self.assertEqual(cls.base.parts, ("Shape",))
+
+    def test_parse_class_multiple_generic_bases(self) -> None:
+        result = self.parse("class Box<T> : Container<T>, ShapeContract {}")
+        self.assertIsNone(result.error)
+        cls = result.node.statements.statements[0]
+        self.assertEqual([str(path) for path, _ in cls.bases], ["Container", "ShapeContract"])
+        self.assertEqual([str(arg) for arg in cls.bases[0][1]], ["T"])
+
     def test_parse_long_visibility_names(self) -> None:
         result = self.parse("class A { public let a: i32; private let b: i32; protected let c: i32; }")
         self.assertIsNone(result.error)
@@ -708,13 +750,13 @@ func main -> i32 {
         vis = [m.visibility for m in cls.body.statements]
         self.assertEqual(vis, ["pub", "priv", "prot"])
 
-    def test_parse_attribute_derive(self) -> None:
-        result = self.parse("@derive(Debug, Clone)\nstruct P { x: i32 }")
+    def test_parse_attribute_tag(self) -> None:
+        result = self.parse("@tag(Debug, Clone)\nstruct P { x: i32 }")
         self.assertIsNone(result.error)
         st = result.node.statements.statements[0]
         self.assertEqual(len(st.attributes), 1)
         attr = st.attributes[0]
-        self.assertEqual(attr.name.parts, ("derive",))
+        self.assertEqual(attr.name.parts, ("tag",))
         self.assertEqual(len(attr.arguments), 2)
 
     def test_parse_attribute_on_function(self) -> None:
@@ -939,6 +981,79 @@ func main -> i32 {
     def test_error_empty_enum_subset(self) -> None:
         result = self.parse("enum C { A } func main -> i32 { let x: C::{} = null; return 0; }")
         self.assertIsNotNone(result.error)
+
+    def test_parse_member_expression_and_assignment(self) -> None:
+        r = self.parse("func f { obj.field = 1; }")
+        self.assertIsNone(r.error)
+        expr = r.node.statements.statements[0].body.statements[0].expression
+        self.assertIsInstance(expr, ast.AssignmentExpression)
+        self.assertIsInstance(expr.target, ast.MemberExpression)
+        self.assertEqual(expr.target.member, "field")
+
+    def test_parse_index_expression_and_assignment(self) -> None:
+        r = self.parse("func f { arr[3] = 1; }")
+        self.assertIsNone(r.error)
+        expr = r.node.statements.statements[0].body.statements[0].expression
+        self.assertIsInstance(expr, ast.AssignmentExpression)
+        self.assertIsInstance(expr.target, ast.IndexExpression)
+
+    def test_parse_nested_member_index(self) -> None:
+        r = self.parse("func f { obj.items[0].value = 7; }")
+        self.assertIsNone(r.error)
+        expr = r.node.statements.statements[0].body.statements[0].expression
+        self.assertIsInstance(expr.target, ast.MemberExpression)
+        self.assertIsInstance(expr.target.object, ast.IndexExpression)
+
+    def test_parse_member_call_expression(self) -> None:
+        r = self.parse("func f { obj.method(1, 2); }")
+        self.assertIsNone(r.error)
+        expr = r.node.statements.statements[0].body.statements[0].expression
+        self.assertIsInstance(expr, ast.CallExpression)
+        self.assertIsInstance(expr.callee, ast.MemberExpression)
+
+    def test_parse_index_call_expression(self) -> None:
+        r = self.parse("func f { callbacks[0](1); }")
+        self.assertIsNone(r.error)
+        expr = r.node.statements.statements[0].body.statements[0].expression
+        self.assertIsInstance(expr, ast.CallExpression)
+        self.assertIsInstance(expr.callee, ast.IndexExpression)
+
+    def test_parse_lambda_immediate_call_expression(self) -> None:
+        r = self.parse("func f { (func(x: i32) -> i32 { return x; })(1); }")
+        self.assertIsNone(r.error)
+        expr = r.node.statements.statements[0].body.statements[0].expression
+        self.assertIsInstance(expr, ast.CallExpression)
+
+    def test_import_requires_semicolon(self) -> None:
+        r = self.parse("import std")
+        self.assertIsNotNone(r.error)
+
+    def test_from_import_requires_semicolon(self) -> None:
+        r = self.parse("from std::io import print")
+        self.assertIsNotNone(r.error)
+
+    def test_break_requires_semicolon(self) -> None:
+        r = self.parse("func f { loop break }")
+        self.assertIsNotNone(r.error)
+
+    def test_continue_requires_semicolon(self) -> None:
+        r = self.parse("func f { loop continue }")
+        self.assertIsNotNone(r.error)
+
+    def test_type_alias_requires_semicolon(self) -> None:
+        r = self.parse("type Id = i32")
+        self.assertIsNotNone(r.error)
+
+    def test_do_while_requires_semicolon(self) -> None:
+        r = self.parse("func f { do break; while true }")
+        self.assertIsNotNone(r.error)
+
+    def test_enum_name_path_preserves_path(self) -> None:
+        r = self.parse("enum m::C { A, B }")
+        self.assertIsNone(r.error)
+        en = r.node.statements.statements[0]
+        self.assertEqual(en.path.parts, ("m", "C"))
+        self.assertEqual(en.name, "m::C")
 
     def test_parse_example_file(self) -> None:
         example = Path(__file__).resolve().parent.parent / "examples" / "demo.platinum"

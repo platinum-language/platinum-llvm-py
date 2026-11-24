@@ -19,6 +19,22 @@ class LexerTests(unittest.TestCase):
             [TokenKind.IDENTIFIER, TokenKind.EOF],
         )
 
+    def test_tokens_carry_line_and_column(self) -> None:
+        results = self.tokenize("let x = 1\nreturn x;")
+        by_value = {}
+        for r in results:
+            if r.token and r.token.value is not None and r.token.value not in by_value:
+                by_value[r.token.value] = r.token
+        self.assertEqual((by_value["let"].line, by_value["let"].column), (1, 1))
+        self.assertEqual((by_value["x"].line, by_value["x"].column), (1, 5))
+        self.assertEqual((by_value["return"].line, by_value["return"].column), (2, 1))
+        self.assertEqual((by_value[";"].line, by_value[";"].column), (2, 9))
+
+    def test_lexer_error_carries_position(self) -> None:
+        results = self.tokenize("let x = $\n")
+        error = next(r for r in results if r.error)
+        self.assertEqual((error.line, error.column), (1, 9))
+
     def test_token_repr_escapes_whitespace(self) -> None:
         token = Token(TokenKind.WHITESPACE, "\t\n")
 

@@ -715,10 +715,10 @@ class ParserEdgeCaseTests(unittest.TestCase):
         r = parse("type Pair = (i32, i32);")
         self.assertIsNone(r.error)
 
-    def test_attribute_derive(self):
-        r = parse("@derive(Debug, Clone) struct S { x: i32 }")
+    def test_attribute_tag(self):
+        r = parse("@tag(Debug, Clone) struct S { x: i32 }")
         st = r.node.statements.statements[0]
-        self.assertEqual(st.attributes[0].name.parts, ("derive",))
+        self.assertEqual(st.attributes[0].name.parts, ("tag",))
 
     def test_attribute_inline(self):
         r = parse("@inline func f() {}")
@@ -726,7 +726,7 @@ class ParserEdgeCaseTests(unittest.TestCase):
         self.assertEqual(fn.attributes[0].name.parts, ("inline",))
 
     def test_attribute_multiple(self):
-        r = parse("@derive(Debug) @inline func f() {}")
+        r = parse("@tag(Debug) @inline func f() {}")
         fn = r.node.statements.statements[0]
         self.assertEqual(len(fn.attributes), 2)
 

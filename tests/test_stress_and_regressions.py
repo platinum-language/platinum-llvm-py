@@ -411,7 +411,7 @@ class ASTAndDeclarationMatrixTests(unittest.TestCase):
     def test_attribute_matrix(self):
         cases = (
             "@inline func f() {}",
-            "@derive(Debug) struct S { x: i32 }",
+            "@tag(Debug) struct S { x: i32 }",
             "@std::attr::name(1, true) func f() {}",
             "@a @b @c func f() {}",
         )

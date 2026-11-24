@@ -1,0 +1,166 @@
+"""Multi-file project loading and import resolution for Platinum."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from platinum.lexer import Source
+from platinum.parser import Parser, ParserResult
+from platinum.parser.ast import ModuleStatement
+from platinum.semantic import SemanticAnalyzer, SemanticDiagnostic, SemanticResult, Severity
+from platinum.semantic.symbols import Symbol, SymbolKind
+
+
+@dataclass
+class LoadedModule:
+    """A parsed and semantically analyzed source module."""
+
+    module_id: str
+    path: Path
+    source: Source
+    parser_result: ParserResult
+    node: ModuleStatement | None = None
+    analyzer: SemanticAnalyzer | None = None
+    result: SemanticResult | None = None
+    exports: dict[str, Symbol] = field(default_factory=dict)
+
+
+@dataclass
+class ProjectResult:
+    """Aggregate result for a loaded project."""
+
+    entry: str
+    modules: dict[str, LoadedModule]
+    diagnostics: list[SemanticDiagnostic] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not any(d.severity is Severity.ERROR for d in self.diagnostics)
+
+    @property
+    def errors(self) -> list[SemanticDiagnostic]:
+        return [d for d in self.diagnostics if d.severity is Severity.ERROR]
+
+
+class ProjectLoader:
+    """Load ``.platinum`` files from a project root and resolve imports.
+
+    Import path ``a::b`` maps to ``<root>/a/b.platinum`` (or
+    ``<root>/a::b.platinum`` / ``<root>/a.b.platinum`` fallback). Public
+    top-level declarations become module exports.
+    """
+
+    def __init__(self, root: str | Path) -> None:
+        self.root = Path(root).resolve()
+        self.modules: dict[str, LoadedModule] = {}
+        self.diagnostics: list[SemanticDiagnostic] = []
+        self._loading: set[str] = set()
+        self._analyzing: set[str] = set()
+
+    def load(self, entry: str | Path) -> ProjectResult:
+        entry_path = Path(entry)
+        if not entry_path.is_absolute():
+            entry_path = self.root / entry_path
+        entry_path = entry_path.resolve()
+        entry_id = self._module_id_for(entry_path)
+        self._load_file(entry_path, entry_id)
+        for module_id in list(self.modules):
+            self._analyze_module(module_id)
+        return ProjectResult(entry=entry_id, modules=dict(self.modules), diagnostics=list(self.diagnostics))
+
+    def _module_id_for(self, path: Path) -> str:
+        try:
+            relative = path.relative_to(self.root)
+        except ValueError:
+            return path.stem
+        parts = list(relative.with_suffix("").parts)
+        return "::".join(parts)
+
+    def _resolve_module_path(self, parts: tuple[str, ...]) -> Path | None:
+        candidates = [
+            self.root.joinpath(*parts).with_suffix(".platinum"),
+            self.root / ("{}".format("::".join(parts)) + ".platinum"),
+            self.root / (".".join(parts) + ".platinum"),
+        ]
+        if len(parts) == 1:
+            candidates.append(self.root / (parts[0] + ".platinum"))
+        for candidate in candidates:
+            if candidate.is_file():
+                return candidate.resolve()
+        return None
+
+    def _load_file(self, path: Path, module_id: str) -> LoadedModule | None:
+        if module_id in self.modules:
+            return self.modules[module_id]
+        if module_id in self._loading:
+            return None
+        self._loading.add(module_id)
+        source = Source.new(str(path))
+        parser_result = Parser(source, module=True).parse()
+        module = LoadedModule(module_id=module_id, path=path, source=source, parser_result=parser_result)
+        if parser_result.error is not None:
+            self.diagnostics.append(
+                SemanticDiagnostic(
+                    message=parser_result.error,
+                    severity=Severity.ERROR,
+                    source_path=str(path),
+                    line=parser_result.line or None,
+                    column=parser_result.column or None,
+                )
+            )
+            self.modules[module_id] = module
+            self._loading.discard(module_id)
+            return module
+        module.node = parser_result.node
+        assert parser_result.node is not None
+        for imp in parser_result.node.imports:
+            target_id = "::".join(imp.module_path.parts)
+            target_path = self._resolve_module_path(imp.module_path.parts)
+            if target_path is None:
+                self.diagnostics.append(
+                    SemanticDiagnostic(
+                        message=f"unknown module '{target_id}'",
+                        severity=Severity.ERROR,
+                        source_path=str(path),
+                        line=imp.line or None,
+                        column=imp.column or None,
+                        end_line=imp.end_line or None,
+                        end_column=imp.end_column or None,
+                    )
+                )
+            else:
+                self._load_file(target_path, target_id)
+        self._loading.discard(module_id)
+        self.modules[module_id] = module
+        return module
+
+    def _analyze_module(self, module_id: str) -> SemanticResult | None:
+        module = self.modules.get(module_id)
+        if module is None or module.result is not None:
+            return module.result if module is not None else None
+        if module_id in self._analyzing or module.node is None:
+            return None
+        self._analyzing.add(module_id)
+        import_scopes = {}
+        for imp in module.node.imports:
+            target_id = "::".join(imp.module_path.parts)
+            target = self.modules.get(target_id)
+            if target is not None and target_id not in self._analyzing:
+                self._analyze_module(target_id)
+                target = self.modules.get(target_id)
+            if target is not None and target.analyzer is not None and target.analyzer.root is not None:
+                import_scopes[target_id] = target.analyzer.root
+        analyzer = SemanticAnalyzer(modules=import_scopes)
+        result = analyzer.analyze(module.node)
+        module.analyzer = analyzer
+        module.result = result
+        if analyzer.root is not None:
+            module.exports = {
+                name: symbol
+                for name, symbol in analyzer.root.symbols.items()
+                if symbol.kind is not SymbolKind.IMPORT and symbol.visibility == "pub"
+            }
+        self.diagnostics.extend(result.diagnostics)
+        self._analyzing.discard(module_id)
+        return result

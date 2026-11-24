@@ -8,6 +8,55 @@ uv run python -m unittest discover -s tests -v
 
 Add new test modules under `tests/` with names starting with `test_`.
 
+# Debug mode
+
+Run the demo with a full pipeline report:
+
+```powershell
+uv run platinum --debug
+```
+
+Analyze a specific source file:
+
+```powershell
+uv run platinum --debug --file path/to/file.platinum
+```
+
+Disable selected sections:
+
+```powershell
+uv run platinum --debug --no-tokens
+uv run platinum --debug --no-ast
+uv run platinum --debug --no-lexer --no-semantic
+uv run platinum --debug --no-files --no-summary
+```
+
+Available section flags:
+
+- `--no-files`
+- `--no-lexer`
+- `--no-tokens`
+- `--no-parser`
+- `--no-ast`
+- `--no-semantic`
+- `--no-summary`
+
+Write the same debug output to a log file:
+
+```powershell
+uv run platinum --debug --log
+uv run platinum --debug --log .debug/custom.log
+```
+
+Debug mode reports:
+
+- project file/source counts
+- source path, bytes, and character count
+- lexer token stream, EOF count, timing, and lexical errors
+- parser AST, timing, and parse errors
+- semantic diagnostics, timing, and success status
+- total pipeline timing and per-phase summary
+
 # Example
 
 See [examples/demo.platinum](examples/demo.platinum) for a program that uses
@@ -51,10 +100,10 @@ Top-level declarations: `import path::to::mod [as alias];`,
 `enum Name<T> { Variant, Variant(T, ...), Variant = expr }`,
 `interface Name { func sig(...); ... }`, and `type Name = Some::Type;`.
 
-Classes support single inheritance (`: Base`), generic parameters (`<T>`),
+Classes support multiple inheritance (`: Base1, Base2`), generic parameters (`<T>`),
 and per-member visibility: `pub`/`public`, `priv`/`private`,
-`prot`/`protected` (default `pub`). Any statement may carry Rust-style
-attributes: `@derive(Debug, Clone)` or `@inline`.
+`prot`/`protected` (default `pub`). Any statement may carry attributes:
+`@tag(example)`, `@inline`, or `@export`.
 
 Functions are first-class values: `let f = func(x: i32) -> i32 { return x + 1; };`
 parses to a `LambdaExpression`, and can be passed as an argument or returned.
@@ -73,3 +122,63 @@ statement: `if x > 0 return 1; else return 0;`
 Loops accept labels: `'outer while ... { break 'outer; }` —
 `break`/`continue` take an optional `'label`. Inside function bodies you can
 also use `do { ... } while condition;`.
+
+# Semantic analysis
+
+After parsing, use `SemanticAnalyzer` to collect scope and type diagnostics:
+
+```python
+from platinum.lexer import Source
+from platinum.parser import Parser
+from platinum.semantic import SemanticAnalyzer
+
+source = Source("<module>", "func main -> i32 { return 0; }")
+parser_result = Parser(source, module=True).parse()
+
+if parser_result.error is None:
+    result = SemanticAnalyzer().analyze(parser_result.node)
+    print(result.ok)
+    for diagnostic in result.errors:
+        print(diagnostic)
+```
+
+The semantic core now checks:
+
+- duplicate module/type/variable/enum/interface declarations
+- lexical scopes and undefined names
+- built-in and user-facing AST types
+- variable initializer compatibility
+- assignment compatibility
+- binary/unary/ternary expression types
+- function call arity and argument types
+- lambda function types
+- pointer dereference
+- array indexes
+- struct fields and member/index expressions
+- generic function type parameters and generic arity checks
+- enum discriminants and enum-subset types
+- class inheritance cycle/duplicate-base checks
+- interface implementation and method signature checks
+- private/protected member access checks
+- non-void return completeness heuristic
+- function, lambda, loop, break/continue and return context
+
+AST nodes and diagnostics carry 1-based `line`/`column` and `end_line`/`end_column`
+source spans when produced by the parser.
+
+# Multi-file projects
+
+`ProjectLoader` loads `.platinum` files from a project root, resolves imports,
+and analyzes modules in dependency order:
+
+```python
+from platinum import ProjectLoader
+
+result = ProjectLoader("path/to/project").load("main.platinum")
+print(result.ok)
+for diagnostic in result.errors:
+    print(diagnostic)
+```
+
+Import path `a::b` resolves to `a/b.platinum` under the project root. Only
+`pub` top-level declarations are exported to importing modules.

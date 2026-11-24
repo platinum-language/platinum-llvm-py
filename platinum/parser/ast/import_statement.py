@@ -14,19 +14,26 @@ class ImportStatement(Statement):
     module_path: NamePath
     alias: str | None
     names: tuple[str, ...]
+    aliases: dict[str, str]
 
     def __init__(
         self,
         module_path: NamePath,
         alias: str | None = None,
         names: tuple[str, ...] = (),
+        aliases: dict[str, str] | None = None,
     ) -> None:
         self.module_path = module_path
         self.alias = alias
         self.names = names
+        self.aliases = aliases if aliases is not None else {}
 
     def __str__(self) -> str:
         if self.names:
-            return f"from {self.module_path} import {', '.join(self.names)};"
+            rendered = []
+            for name in self.names:
+                alias = self.aliases.get(name)
+                rendered.append(f"{name} as {alias}" if alias is not None else name)
+            return f"from {self.module_path} import {', '.join(rendered)};"
         alias = f" as {self.alias}" if self.alias is not None else ""
         return f"import {self.module_path}{alias};"

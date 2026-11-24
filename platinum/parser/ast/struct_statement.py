@@ -10,6 +10,7 @@ class Field:
 
     name: str
     type: Type
+    mutable: bool = False
 
 
 class StructStatement(Statement):
