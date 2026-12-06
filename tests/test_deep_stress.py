@@ -414,13 +414,13 @@ class ErrorRecoveryStressTests(unittest.TestCase):
 
 class IntegrationStressTests(unittest.TestCase):
     def test_repeat_demo_parse_100_times(self):
-        source = Source.new("examples/demo.platinum")
+        source = Source.new("examples/demo.pl")
         for _ in range(100):
             r = Parser(source, module=True).parse()
             self.assertIsNone(r.error)
 
     def test_repeat_lexer_demo_100_times(self):
-        source = Source.new("examples/demo.platinum")
+        source = Source.new("examples/demo.pl")
         for _ in range(100):
             results = lex(source.source_code)
             self.assertTrue(results)

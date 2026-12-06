@@ -1,4 +1,6 @@
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -47,6 +49,26 @@ class DebugReporterTests(unittest.TestCase):
         reporter = DebugReporter(enabled=False)
         reporter.print_semantic(result, 0.1)
         self.assertTrue(result.ok)
+
+    def test_semantic_debug_error_renders_source_context(self):
+        path = "sample.pl"
+        source_code = "func main -> i32 { return unknown_value; }"
+        source = Source(path, source_code)
+        parsed = Parser(source, module=True).parse()
+        result = SemanticAnalyzer().analyze(parsed.node)
+        reporter = DebugReporter(enabled=True)
+        output = StringIO()
+
+        with redirect_stdout(output):
+            reporter.print_semantic(
+                result,
+                0.1,
+                {path: source_code},
+            )
+
+        self.assertIn("error[E1000]", output.getvalue())
+        self.assertIn("return unknown_value;", output.getvalue())
+        self.assertIn("^", output.getvalue())
 
     def test_ast_formatting(self):
         source = Source("<test>", "func f { return 1; }")

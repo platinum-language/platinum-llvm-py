@@ -5,10 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from platinum.diagnostics import Diagnostic, Severity
 from platinum.lexer import Source
 from platinum.parser import Parser, ParserResult
 from platinum.parser.ast import MacroDeclarationStatement, ModuleStatement
-from platinum.semantic import SemanticAnalyzer, SemanticDiagnostic, SemanticResult, Severity
+from platinum.semantic import SemanticAnalyzer, SemanticResult
 from platinum.semantic.symbols import Symbol, SymbolKind
 
 
@@ -33,29 +34,37 @@ class ProjectResult:
 
     entry: str
     modules: dict[str, LoadedModule]
-    diagnostics: list[SemanticDiagnostic] = field(default_factory=list)
+    diagnostics: list[Diagnostic] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
         return not any(d.severity is Severity.ERROR for d in self.diagnostics)
 
     @property
-    def errors(self) -> list[SemanticDiagnostic]:
+    def errors(self) -> list[Diagnostic]:
         return [d for d in self.diagnostics if d.severity is Severity.ERROR]
+
+    @property
+    def source_map(self) -> dict[str, str]:
+        return {
+            module.source.source_path: module.source.source_code
+            for module in self.modules.values()
+        }
 
 
 class ProjectLoader:
-    """Load ``.platinum`` files from a project root and resolve imports.
+    """Load ``.pl`` files from a project root and resolve imports.
 
-    Import path ``a::b`` maps to ``<root>/a/b.platinum`` (or
-    ``<root>/a::b.platinum`` / ``<root>/a.b.platinum`` fallback). Public
-    top-level declarations become module exports.
+    Import path ``a::b`` maps to ``<root>/a/b.pl`` (or
+    ``<root>/a::b.pl`` / ``<root>/a.b.pl`` fallback). Project-local
+    files take precedence over the bundled ``std`` modules. Public top-level
+    declarations become module exports.
     """
 
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root).resolve()
         self.modules: dict[str, LoadedModule] = {}
-        self.diagnostics: list[SemanticDiagnostic] = []
+        self.diagnostics: list[Diagnostic] = []
         self._loading: set[str] = set()
         self._analyzing: set[str] = set()
 
@@ -80,16 +89,21 @@ class ProjectLoader:
         return "::".join(parts)
 
     def _resolve_module_path(self, parts: tuple[str, ...]) -> Path | None:
-        candidates = [
-            self.root.joinpath(*parts).with_suffix(".platinum"),
-            self.root / ("{}".format("::".join(parts)) + ".platinum"),
-            self.root / (".".join(parts) + ".platinum"),
-        ]
-        if len(parts) == 1:
-            candidates.append(self.root / (parts[0] + ".platinum"))
-        for candidate in candidates:
-            if candidate.is_file():
-                return candidate.resolve()
+        search_roots = [self.root]
+        if parts and parts[0] == "std":
+            search_roots.append(Path(__file__).resolve().parent / "stdlib")
+
+        for search_root in search_roots:
+            candidates = [
+                search_root.joinpath(*parts).with_suffix(".pl"),
+                search_root / ("::".join(parts) + ".pl"),
+                search_root / (".".join(parts) + ".pl"),
+            ]
+            if len(parts) == 1:
+                candidates.append(search_root / (parts[0] + ".pl"))
+            for candidate in candidates:
+                if candidate.is_file():
+                    return candidate.resolve()
         return None
 
     def _load_file(self, path: Path, module_id: str) -> LoadedModule | None:
@@ -103,12 +117,14 @@ class ProjectLoader:
         module = LoadedModule(module_id=module_id, path=path, source=source, parser_result=parser_result)
         if parser_result.error is not None:
             self.diagnostics.append(
-                SemanticDiagnostic(
-                    message=parser_result.error,
+                parser_result.diagnostic
+                or Diagnostic(
+                    parser_result.error,
                     severity=Severity.ERROR,
                     source_path=str(path),
                     line=parser_result.line or None,
                     column=parser_result.column or None,
+                    code="E0002",
                 )
             )
             self.modules[module_id] = module
@@ -126,14 +142,15 @@ class ProjectLoader:
             target_path = self._resolve_module_path(imp.module_path.parts)
             if target_path is None:
                 self.diagnostics.append(
-                    SemanticDiagnostic(
-                        message=f"unknown module '{target_id}'",
+                    Diagnostic(
+                        f"unknown module '{target_id}'",
                         severity=Severity.ERROR,
                         source_path=str(path),
                         line=imp.line or None,
                         column=imp.column or None,
                         end_line=imp.end_line or None,
                         end_column=imp.end_column or None,
+                        code="E0003",
                     )
                 )
             else:

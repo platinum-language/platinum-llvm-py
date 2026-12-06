@@ -7,7 +7,9 @@ authors = [
     { name = "Animemchik", email = "109554523+Animemchik@users.noreply.github.com" }
 ]
 requires-python = ">=3.15"
-dependencies = []
+dependencies = [
+    "llvmlite>=0.50,<0.51",
+]
 
 [project.scripts]
 platinum = "platinum:main"

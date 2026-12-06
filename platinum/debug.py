@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import perf_counter
-from typing import Iterable
+from collections.abc import Iterable, Mapping
+
+from platinum.diagnostics import DiagnosticRenderer
 
 
 @dataclass
@@ -84,7 +86,7 @@ class DebugReporter:
         source_files = [
             path
             for path in files
-            if path.suffix.lower() in (".platinum", ".plt", ".pt")
+            if path.suffix.lower() in (".pl", ".plt", ".pt")
         ]
         source_count = sum(path.stat().st_size for path in source_files)
         self.file_count = len(files)
@@ -107,6 +109,7 @@ class DebugReporter:
         self,
         results: list,
         elapsed_ms: float,
+        sources: Mapping[str, str] | None = None,
     ) -> None:
         if not self.enabled or not self.show_lexer:
             return
@@ -123,8 +126,15 @@ class DebugReporter:
         self.emit(f"  tokens: {len(tokens)}")
         self.emit(f"  EOF tokens: {eof_count}")
         self.emit(f"  errors: {len(errors)}")
-        for index, error in enumerate(errors, 1):
-            self.emit(f"    {index}. {error}")
+        renderer = DiagnosticRenderer(color=False)
+        for index, result in enumerate((r for r in results if r.error), 1):
+            if result.diagnostic is None:
+                self.emit(f"    {index}. {result.error}")
+                continue
+            rendered = renderer.render(result.diagnostic, sources)
+            for line_number, line in enumerate(rendered.splitlines()):
+                prefix = f"    {index}. " if line_number == 0 else "       "
+                self.emit(prefix + line)
         if not self.show_tokens:
             return
         self.emit("  token stream:")
@@ -136,20 +146,37 @@ class DebugReporter:
                 rendered = repr(value) if value is not None else "-"
                 self.emit(f"    {index:4d}. {result.token.kind.value:<11} {rendered}")
 
-    def print_parser(self, node, error: str | None, elapsed_ms: float) -> None:
+    def print_parser(
+        self,
+        node,
+        error: str | None,
+        elapsed_ms: float,
+        diagnostic=None,
+        sources: Mapping[str, str] | None = None,
+    ) -> None:
         if not self.enabled or not self.show_parser:
             return
         self.emit("[PARSER]")
         self.emit(f"  time: {elapsed_ms:.3f} ms")
         self.emit(f"  result: {'OK' if error is None else 'ERROR'}")
         if error:
-            self.emit(f"  error: {error}")
+            if diagnostic is None:
+                self.emit(f"  error: {error}")
+            else:
+                renderer = DiagnosticRenderer(color=False)
+                for line in renderer.render(diagnostic, sources).splitlines():
+                    self.emit(f"  {line}")
             return
         if self.show_ast:
             self.emit("  AST:")
             self.emit(self._format_ast(node, indent=4))
 
-    def print_semantic(self, result, elapsed_ms: float) -> None:
+    def print_semantic(
+        self,
+        result,
+        elapsed_ms: float,
+        sources: Mapping[str, str] | None = None,
+    ) -> None:
         if not self.enabled or not self.show_semantic:
             return
         self.emit("[SEMANTIC ANALYZER]")
@@ -157,11 +184,10 @@ class DebugReporter:
         self.emit(f"  result: {'OK' if result.ok else 'ERROR'}")
         self.emit(f"  diagnostics: {len(result.diagnostics)}")
         self.emit(f"  errors: {len(result.errors)}")
-        for index, diagnostic in enumerate(result.diagnostics, 1):
-            self.emit(
-                f"    {index}. [{diagnostic.severity.value}] "
-                f"{diagnostic.source_path}: {diagnostic.message}"
-            )
+        renderer = DiagnosticRenderer(color=False)
+        for diagnostic in result.diagnostics:
+            for line in renderer.render(diagnostic, sources).splitlines():
+                self.emit(f"    {line}")
 
     def print_summary(self) -> None:
         if not self.enabled or not self.show_summary:

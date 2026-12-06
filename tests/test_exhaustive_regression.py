@@ -493,7 +493,7 @@ class DeclarationAndErrorExhaustiveTests(unittest.TestCase):
             self.assertIsNotNone(r.error)
 
     def test_demo_integration(self):
-        source = Source.new("examples/demo.platinum")
+        source = Source.new("examples/demo.pl")
         lexer_errors = [r.error for r in Lexer(source) if r.error]
         self.assertEqual(lexer_errors, [])
         r = Parser(source, module=True).parse()

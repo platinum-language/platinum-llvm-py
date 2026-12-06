@@ -9,3 +9,9 @@ wheels/
 # Virtual environments
 .venv
 .debug/
+.pytest_cache/
+
+# Default compiler outputs
+/main.exe
+/main.ll
+/main.obj

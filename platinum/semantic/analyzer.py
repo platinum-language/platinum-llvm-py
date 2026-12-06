@@ -53,7 +53,11 @@ from platinum.semantic.types import (
     ERROR,
     named,
     are_compatible,
+    _same_semantic_type,
 )
+
+
+_MAP_TYPE_NAMES = {"Map", "std::collections::Map"}
 
 
 @dataclass
@@ -124,6 +128,7 @@ class SemanticAnalyzer:
                 column=column,
                 end_line=end_line,
                 end_column=end_column,
+                code="E1000",
             )
         )
 
@@ -143,6 +148,8 @@ class SemanticAnalyzer:
                 for imported_name in imp.names:
                     bound_name = imp.aliases.get(imported_name, imported_name)
                     resolved_type = None
+                    imported_node = imp
+                    visibility = "pub"
                     if target_scope is not None:
                         export = target_scope.lookup(imported_name)
                         if export is None or export.visibility != "pub":
@@ -153,7 +160,36 @@ class SemanticAnalyzer:
                             )
                         else:
                             resolved_type = export.resolved_type
-                    symbol = Symbol(bound_name, kind, imp, resolved_type=resolved_type)
+                            imported_node = export.node
+                            visibility = export.visibility
+                            qualified_type = BUILTIN_TYPES.get(
+                                f"{module_id}::{imported_name}"
+                            )
+                            if (
+                                qualified_type is not None
+                                and isinstance(
+                                    export.node,
+                                    (StructStatement, EnumStatement, ClassStatement),
+                                )
+                            ):
+                                resolved_type = named(
+                                    qualified_type.name,
+                                    declaration=(
+                                        export.node
+                                        if isinstance(
+                                            export.node,
+                                            (StructStatement, ClassStatement),
+                                        )
+                                        else None
+                                    ),
+                                )
+                    symbol = Symbol(
+                        bound_name,
+                        kind,
+                        imported_node,
+                        resolved_type=resolved_type,
+                        visibility=visibility,
+                    )
                     if not self.root.add(symbol):
                         self._diagnose(
                             f"duplicate declaration '{bound_name}'",
@@ -206,7 +242,14 @@ class SemanticAnalyzer:
                     arguments=tuple(params) + (return_type,),
                 )
             elif isinstance(statement, (StructStatement, EnumStatement, InterfaceStatement, ClassStatement)):
-                symbol.resolved_type = named(name)
+                symbol.resolved_type = named(
+                    name,
+                    declaration=(
+                        statement
+                        if isinstance(statement, (StructStatement, ClassStatement))
+                        else None
+                    ),
+                )
             elif isinstance(statement, TypeAliasStatement):
                 symbol.resolved_type = self._resolve_ast_type(
                     statement.aliased_type,
@@ -218,6 +261,48 @@ class SemanticAnalyzer:
                     f"duplicate declaration '{name}'",
                     module.source_path,
                 )
+
+    def _find_imported_member(
+        self,
+        path_parts: tuple[str, ...],
+    ) -> tuple[str, tuple[str, ...], Symbol | None] | None:
+        """Resolve a qualified name through a module import in the current file."""
+        if self._module is None or not self._modules:
+            return None
+
+        matches: list[tuple[int, str, tuple[str, ...]]] = []
+        for imp in self._module.imports:
+            if imp.names:
+                continue
+            module_id = "::".join(imp.module_path.parts)
+            module_parts = tuple(imp.module_path.parts)
+            prefixes = [module_parts]
+            local_name = imp.alias or module_parts[-1]
+            alias_parts = (local_name,)
+            if alias_parts != module_parts:
+                prefixes.append(alias_parts)
+            for prefix in prefixes:
+                if (
+                    len(path_parts) > len(prefix)
+                    and path_parts[: len(prefix)] == prefix
+                ):
+                    matches.append(
+                        (len(prefix), module_id, path_parts[len(prefix) :])
+                    )
+
+        if not matches:
+            return None
+
+        _, module_id, member_parts = max(matches, key=lambda match: match[0])
+        target_scope = self._modules.get(module_id)
+        if target_scope is None:
+            return module_id, member_parts, None
+
+        member_name = "::".join(member_parts)
+        symbol = target_scope.lookup(member_name)
+        if symbol is None and len(member_parts) > 1:
+            symbol = target_scope.lookup(member_parts[0])
+        return module_id, member_parts, symbol
 
     def _top_level_symbol_kind(self, statement):
         mapping = {
@@ -310,9 +395,95 @@ class SemanticAnalyzer:
             if name in BUILTIN_TYPES:
                 base = BUILTIN_TYPES[name]
                 if arguments:
-                    return named(name, arguments)
+                    declaration = None
+                    if "::" in name:
+                        module_id, member_name = name.rsplit("::", 1)
+                        module_scope = self._modules.get(module_id)
+                        imported = (
+                            module_scope.lookup(member_name)
+                            if module_scope is not None
+                            else None
+                        )
+                        if imported is not None and isinstance(
+                            imported.node,
+                            (StructStatement, ClassStatement),
+                        ):
+                            declaration = imported.node
+                    return named(name, arguments, declaration=declaration)
                 return base
             symbol = scope.lookup(name)
+            imported_member = None
+            if symbol is None and len(type_node.name_path.parts) >= 2:
+                imported_member = self._find_imported_member(
+                    tuple(type_node.name_path.parts)
+                )
+                if imported_member is not None:
+                    module_id, member_parts, symbol = imported_member
+                    member_name = "::".join(member_parts)
+                    is_enum_variant = (
+                        symbol is not None
+                        and isinstance(symbol.node, EnumStatement)
+                        and len(member_parts) == 2
+                        and any(
+                            variant.name == member_parts[-1]
+                            for variant in symbol.node.variants
+                        )
+                    )
+                    if is_enum_variant:
+                        return named(str(symbol.node.name))
+                    if (
+                        symbol is None
+                        or symbol.visibility != "pub"
+                        or symbol.kind is SymbolKind.IMPORT
+                    ):
+                        self._diagnose(
+                            f"module '{module_id}' has no public export '{member_name}'",
+                            source_path,
+                        )
+                        return ERROR
+                    if not isinstance(
+                        symbol.node,
+                        (TypeAliasStatement, StructStatement, EnumStatement, ClassStatement),
+                    ):
+                        self._diagnose(
+                            f"'{member_name}' in module '{module_id}' is not a type",
+                            source_path,
+                        )
+                        return ERROR
+                    symbol_name = getattr(symbol.node, "name", symbol.name)
+                    expected_arity = len(
+                        getattr(symbol.node, "type_parameters", ()) or ()
+                    )
+                    if expected_arity and len(arguments) != expected_arity:
+                        self._diagnose(
+                            f"type '{member_name}' expects {expected_arity} generic arguments, got {len(arguments)}",
+                            source_path,
+                        )
+                    if symbol.resolved_type is not None:
+                        base_name = getattr(
+                            symbol.resolved_type,
+                            "name",
+                            symbol_name,
+                        )
+                        if arguments:
+                            return named(
+                                base_name,
+                                arguments,
+                                declaration=symbol.resolved_type.declaration,
+                            )
+                        return symbol.resolved_type
+                    return named(
+                        str(symbol_name),
+                        arguments,
+                        declaration=(
+                            symbol.node
+                            if isinstance(
+                                symbol.node,
+                                (StructStatement, ClassStatement),
+                            )
+                            else None
+                        ),
+                    )
             if symbol is None:
                 self._diagnose(f"unknown type '{name}'", source_path)
                 return ERROR
@@ -324,9 +495,22 @@ class SemanticAnalyzer:
                 )
             if symbol.resolved_type is not None:
                 if arguments:
-                    return named(name, arguments)
+                    base_name = getattr(symbol.resolved_type, "name", name)
+                    return named(
+                        base_name,
+                        arguments,
+                        declaration=symbol.resolved_type.declaration,
+                    )
                 return symbol.resolved_type
-            return named(name, arguments)
+            return named(
+                name,
+                arguments,
+                declaration=(
+                    symbol.node
+                    if isinstance(symbol.node, (StructStatement, ClassStatement))
+                    else None
+                ),
+            )
         return UNKNOWN
 
     def _literal_type(self, expr: LiteralExpression) -> SemanticType:
@@ -395,7 +579,33 @@ class SemanticAnalyzer:
         if isinstance(expr, NameExpression):
             name = "::".join(expr.path.parts)
             symbol = scope.lookup(name)
-            if symbol is None:
+            if symbol is None and len(expr.path.parts) >= 2:
+                imported_member = self._find_imported_member(
+                    tuple(expr.path.parts)
+                )
+                if imported_member is not None:
+                    module_id, member_parts, symbol = imported_member
+                    member_name = "::".join(member_parts)
+                    if (
+                        symbol is None
+                        or symbol.visibility != "pub"
+                        or symbol.kind is SymbolKind.IMPORT
+                    ):
+                        self._diagnose(
+                            f"module '{module_id}' has no public export '{member_name}'",
+                            source_path,
+                        )
+                        return ERROR
+                    if (
+                        isinstance(symbol.node, EnumStatement)
+                        and len(member_parts) == 2
+                        and any(
+                            variant.name == member_parts[-1]
+                            for variant in symbol.node.variants
+                        )
+                    ):
+                        return named(str(symbol.node.name))
+            if symbol is None and len(expr.path.parts) == 1:
                 symbol = scope.lookup(expr.path.parts[-1])
             if symbol is not None and symbol.kind is SymbolKind.VARIABLE:
                 owner = scope
@@ -552,45 +762,13 @@ class SemanticAnalyzer:
             return true_type
         if isinstance(expr, MemberExpression):
             object_type = self._infer_expression(expr.object, scope, source_path)
-            if object_type.kind == "named":
-                symbol = scope.lookup(object_type.name)
-                if symbol is not None and isinstance(symbol.node, (StructStatement, ClassStatement)):
-                    owner = symbol.node
-                    if isinstance(owner, StructStatement):
-                        field = next((item for item in owner.fields if item.name == expr.member), None)
-                        if field is not None:
-                            return self._resolve_ast_type(field.type, scope, source_path)
-                    if isinstance(owner, ClassStatement):
-                        for member in owner.body.statements:
-                            if isinstance(member, VariableDeclarationStatement) and member.name == expr.member:
-                                visibility = getattr(member, "visibility", "pub")
-                                if not self._can_access_member(scope, owner, visibility):
-                                    self._diagnose(
-                                        f"member '{expr.member}' of '{owner.name}' is {visibility}",
-                                        source_path,
-                                    )
-                                return self._resolve_ast_type(member.var_type, scope, source_path)
-                            if isinstance(member, DeclareFunctionStatement) and member.name == expr.member:
-                                visibility = getattr(member, "visibility", "pub")
-                                if not self._can_access_member(scope, owner, visibility):
-                                    self._diagnose(
-                                        f"member '{expr.member}' of '{owner.name}' is {visibility}",
-                                        source_path,
-                                    )
-                                params = tuple(
-                                    self._resolve_ast_type(param.type, scope, source_path)
-                                    for param in member.parameters.positional
-                                )
-                                for param in member.parameters.default:
-                                    params += (self._resolve_ast_type(param.type, scope, source_path),)
-                                return_type = (
-                                    self._resolve_ast_type(member.return_type, scope, source_path)
-                                    if member.return_type is not None
-                                    else named("void")
-                                )
-                                return SemanticType("function", arguments=params + (return_type,))
-            self._diagnose(f"unknown member '{expr.member}' on type '{object_type}'", source_path)
-            return ERROR
+            member_type, _, _, _ = self._infer_member_expression_type(
+                expr,
+                scope,
+                source_path,
+                object_type,
+            )
+            return member_type
         if isinstance(expr, IndexExpression):
             object_type = self._infer_expression(expr.object, scope, source_path)
             index_type = self._infer_expression(expr.index, scope, source_path)
@@ -625,6 +803,10 @@ class SemanticAnalyzer:
                 return object_type.arguments[0]
             if object_type.kind == "tuple":
                 return UNKNOWN
+            if object_type.kind == "named" and object_type.name == "std::string":
+                return named("u8")
+            if object_type.kind == "pointer" and object_type.arguments:
+                return object_type.arguments[0]
             self._diagnose(f"type '{object_type}' does not support indexing", source_path)
             return ERROR
         if isinstance(expr, MacroInvocationExpression):
@@ -636,10 +818,112 @@ class SemanticAnalyzer:
             return self._infer_call(expr, scope, source_path)
         return UNKNOWN
 
+    def _collect_generic_substitutions(
+        self,
+        expected: SemanticType,
+        actual: SemanticType,
+        generic_parameters: set[str],
+        substitutions: dict[str, SemanticType],
+        source_path: str,
+        node: object,
+    ) -> None:
+        if (
+            expected.kind == "named"
+            and expected.name in generic_parameters
+            and not expected.arguments
+        ):
+            previous = substitutions.get(expected.name)
+            if previous is not None and not _same_semantic_type(previous, actual):
+                self._diagnose(
+                    f"generic type parameter '{expected.name}' was inferred as both "
+                    f"'{previous}' and '{actual}'",
+                    source_path,
+                    node,
+                )
+            else:
+                substitutions[expected.name] = actual
+            return
+        if (
+            expected.kind != actual.kind
+            or (
+                expected.name != actual.name
+                and {expected.name, actual.name} != _MAP_TYPE_NAMES
+            )
+            or len(expected.arguments) != len(actual.arguments)
+        ):
+            return
+        for expected_argument, actual_argument in zip(
+            expected.arguments,
+            actual.arguments,
+        ):
+            self._collect_generic_substitutions(
+                expected_argument,
+                actual_argument,
+                generic_parameters,
+                substitutions,
+                source_path,
+                node,
+            )
+
+    @staticmethod
+    def _substitute_generic_type(
+        type_: SemanticType,
+        substitutions: dict[str, SemanticType],
+    ) -> SemanticType:
+        if (
+            type_.kind == "named"
+            and type_.name in substitutions
+            and not type_.arguments
+        ):
+            return substitutions[type_.name]
+        return SemanticType(
+            type_.kind,
+            type_.name,
+            tuple(
+                SemanticAnalyzer._substitute_generic_type(argument, substitutions)
+                for argument in type_.arguments
+            ),
+            type_.declaration,
+        )
+
     def _infer_call(self, expr: CallExpression, scope: Scope, source_path: str) -> SemanticType:
         minimum_arguments: int | None = None
         maximum_arguments: int | None = None
-        if isinstance(expr.callee, list):
+        function_node: DeclareFunctionStatement | None = None
+        implicit_receiver: SemanticType | None = None
+        receiver_parameter: SemanticType | None = None
+        if isinstance(expr.callee, MemberExpression):
+            implicit_receiver = self._infer_expression(
+                expr.callee.object,
+                scope,
+                source_path,
+            )
+            (
+                callee_type,
+                function_node,
+                method_parameters,
+                explicit_receiver,
+            ) = self._infer_member_expression_type(
+                expr.callee,
+                scope,
+                source_path,
+                implicit_receiver,
+            )
+            if function_node is not None:
+                receiver_count = int(explicit_receiver)
+                if explicit_receiver:
+                    receiver_parameter = method_parameters[0]
+                minimum_arguments = (
+                    len(function_node.parameters.positional) - receiver_count
+                )
+                maximum_arguments = (
+                    len(function_node.parameters.positional)
+                    + len(function_node.parameters.default)
+                    - receiver_count
+                )
+                if not explicit_receiver:
+                    implicit_receiver = None
+        elif isinstance(expr.callee, list):
             callee_type = self._infer_expression(expr.callee, scope, source_path)
         elif hasattr(expr.callee, "__dict__") and hasattr(expr.callee, "parts"):
             callee_type = UNKNOWN
@@ -649,30 +933,64 @@ class SemanticAnalyzer:
                     self._infer_expression(argument, scope, source_path)
                 return named("void")
             symbol = scope.lookup(name)
-            if symbol is None:
+            if symbol is None and len(expr.callee.parts) >= 2:
+                imported_member = self._find_imported_member(
+                    tuple(expr.callee.parts)
+                )
+                if imported_member is not None:
+                    module_id, member_parts, symbol = imported_member
+                    member_name = "::".join(member_parts)
+                    if (
+                        symbol is None
+                        or symbol.visibility != "pub"
+                        or symbol.kind is SymbolKind.IMPORT
+                    ):
+                        self._diagnose(
+                            f"module '{module_id}' has no public export '{member_name}'",
+                            source_path,
+                        )
+                        for argument in expr.arguments:
+                            self._infer_expression(argument, scope, source_path)
+                        return ERROR
+                    if isinstance(symbol.node, EnumStatement) and len(member_parts) == 2:
+                        variant_name = member_parts[-1]
+                        if any(
+                            variant.name == variant_name
+                            for variant in symbol.node.variants
+                        ):
+                            for argument in expr.arguments:
+                                self._infer_expression(argument, scope, source_path)
+                            return named(str(symbol.node.name))
+                        self._diagnose(
+                            f"unknown enum variant '{variant_name}' in '{member_parts[0]}'",
+                            source_path,
+                        )
+                        for argument in expr.arguments:
+                            self._infer_expression(argument, scope, source_path)
+                        return ERROR
+            if symbol is None and len(expr.callee.parts) == 1:
                 symbol = scope.lookup(expr.callee.parts[-1])
-            if symbol is not None and symbol.kind in (
-                SymbolKind.STRUCT,
-                SymbolKind.CLASS,
-                SymbolKind.ENUM,
+            if symbol is not None and isinstance(
+                symbol.node,
+                (StructStatement, ClassStatement, EnumStatement),
             ):
-                constructed = named(str(symbol.node.name if hasattr(symbol.node, "name") else symbol.name))
+                constructed = named(
+                    str(symbol.node.name),
+                    declaration=(
+                        symbol.node
+                        if isinstance(symbol.node, (StructStatement, ClassStatement))
+                        else None
+                    ),
+                )
                 for argument in expr.arguments:
                     self._infer_expression(argument, scope, source_path)
                 return constructed
             elif symbol is not None and symbol.resolved_type is not None:
                 callee_type = symbol.resolved_type
                 if isinstance(symbol.node, DeclareFunctionStatement):
+                    function_node = symbol.node
                     minimum_arguments = len(symbol.node.parameters.positional)
                     maximum_arguments = minimum_arguments + len(symbol.node.parameters.default)
-            elif len(expr.callee.parts) >= 2:
-                prefix = expr.callee.parts[0]
-                prefix_symbol = scope.lookup(prefix)
-                if isinstance(prefix_symbol.node if prefix_symbol is not None else None, ImportStatement):
-                    callee_type = ERROR
-                    for argument in expr.arguments:
-                        self._infer_expression(argument, scope, source_path)
-                    return UNKNOWN
             if symbol is None:
                 enum_symbol = scope.lookup(expr.callee.parts[0]) if len(expr.callee.parts) >= 2 else None
                 if isinstance(enum_symbol.node if enum_symbol is not None else None, EnumStatement):
@@ -686,7 +1004,11 @@ class SemanticAnalyzer:
             if callee_type is UNKNOWN:
                 prefix = expr.callee.parts[0] if expr.callee.parts else ""
                 prefix_symbol = scope.lookup(prefix)
-                if not isinstance(prefix_symbol.node if prefix_symbol is not None else None, ImportStatement):
+                if isinstance(prefix_symbol.node if prefix_symbol is not None else None, ImportStatement):
+                    for argument in expr.arguments:
+                        self._infer_expression(argument, scope, source_path)
+                    return UNKNOWN
+                else:
                     self._diagnose(f"unknown function '{name}'", source_path)
                     callee_type = ERROR
         else:
@@ -695,13 +1017,32 @@ class SemanticAnalyzer:
             self._diagnose("callee is not a function", source_path)
             return ERROR
         params = callee_type.arguments[:-1]
+        if implicit_receiver is not None and receiver_parameter is not None:
+            if not are_compatible(receiver_parameter, implicit_receiver):
+                self._diagnose(
+                    f"method '{expr.callee.member}' receiver expects "
+                    f"'{receiver_parameter}', got '{implicit_receiver}'",
+                    source_path,
+                )
         return_type = callee_type.arguments[-1]
+        argument_types = [
+            self._infer_expression(argument, scope, source_path)
+            for argument in expr.arguments
+        ]
         substitutions: dict[str, SemanticType] = {}
-        for param, argument in zip(params, expr.arguments):
-            if param.kind == "named" and param.name not in BUILTIN_TYPES:
-                substitutions[param.name] = self._infer_expression(argument, scope, source_path)
-        if return_type.kind == "named" and return_type.name in substitutions:
-            return_type = substitutions[return_type.name]
+        generic_parameters = (
+            set(function_node.type_parameters) if function_node is not None else set()
+        )
+        for param, argument_type in zip(params, argument_types):
+            self._collect_generic_substitutions(
+                param,
+                argument_type,
+                generic_parameters,
+                substitutions,
+                source_path,
+                expr,
+            )
+        return_type = self._substitute_generic_type(return_type, substitutions)
         argument_count = len(expr.arguments)
         if minimum_arguments is not None and maximum_arguments is not None:
             if argument_count < minimum_arguments or argument_count > maximum_arguments:
@@ -716,9 +1057,11 @@ class SemanticAnalyzer:
                 source_path,
             )
             return return_type
-        for index, (argument, expected) in enumerate(zip(expr.arguments, params), 1):
-            actual = self._infer_expression(argument, scope, source_path)
-            substituted_expected = substitutions.get(expected.name, expected) if expected.kind == "named" else expected
+        for index, (actual, expected) in enumerate(zip(argument_types, params), 1):
+            substituted_expected = self._substitute_generic_type(
+                expected,
+                substitutions,
+            )
             if not are_compatible(substituted_expected, actual):
                 self._diagnose(
                     f"argument {index}: expected '{substituted_expected}', got '{actual}'",
@@ -726,15 +1069,207 @@ class SemanticAnalyzer:
                 )
         return return_type
 
-    def _check_statement(self, statement, scope: Scope, source_path: str) -> None:
+    def _infer_member_expression_type(
+        self,
+        expr: MemberExpression,
+        scope: Scope,
+        source_path: str,
+        object_type: SemanticType,
+    ) -> tuple[
+        SemanticType,
+        DeclareFunctionStatement | None,
+        tuple[SemanticType, ...],
+        bool,
+    ]:
+        expr.resolved_method = None
+        if object_type.kind == "named":
+            symbol = scope.lookup(object_type.name)
+            if (
+                (
+                    symbol is None
+                    or not isinstance(symbol.node, (StructStatement, ClassStatement))
+                )
+                and "::" in object_type.name
+            ):
+                imported_symbol = scope.lookup(object_type.name.rsplit("::", 1)[-1])
+                if (
+                    imported_symbol is not None
+                    and imported_symbol.resolved_type is not None
+                    and imported_symbol.resolved_type.name == object_type.name
+                    and isinstance(
+                        imported_symbol.node,
+                        (StructStatement, ClassStatement),
+                    )
+                ):
+                    symbol = imported_symbol
+            owner = object_type.declaration
+            if not isinstance(owner, (StructStatement, ClassStatement)):
+                owner = symbol.node if symbol is not None else None
+            if isinstance(owner, (StructStatement, ClassStatement)):
+                owner_scope = getattr(owner, "_semantic_scope", None)
+                if owner_scope is None:
+                    owner_scope = Scope(parent=scope, kind=ScopeKind.CLASS)
+                    for type_parameter in getattr(owner, "type_parameters", ()):
+                        owner_scope.add(
+                            Symbol(
+                                type_parameter,
+                                SymbolKind.TYPE_PARAMETER,
+                                resolved_type=named(type_parameter),
+                            )
+                        )
+                class_substitutions = {
+                    name: argument
+                    for name, argument in zip(
+                        getattr(owner, "type_parameters", ()),
+                        object_type.arguments,
+                    )
+                }
+                if isinstance(owner, StructStatement):
+                    field = next(
+                        (item for item in owner.fields if item.name == expr.member),
+                        None,
+                    )
+                    if field is not None:
+                        field_type = self._resolve_ast_type(
+                            field.type,
+                            owner_scope,
+                            source_path,
+                        )
+                        return (
+                            self._substitute_generic_type(
+                                field_type,
+                                class_substitutions,
+                            ),
+                            None,
+                            (),
+                            False,
+                        )
+                if isinstance(owner, ClassStatement):
+                    for member in owner.body.statements:
+                        if (
+                            isinstance(member, VariableDeclarationStatement)
+                            and member.name == expr.member
+                        ):
+                            visibility = getattr(member, "visibility", "pub")
+                            if not self._can_access_member(scope, owner, visibility):
+                                self._diagnose(
+                                    f"member '{expr.member}' of '{owner.name}' is {visibility}",
+                                    source_path,
+                                )
+                            field_type = self._resolve_ast_type(
+                                member.var_type,
+                                owner_scope,
+                                source_path,
+                            )
+                            return (
+                                self._substitute_generic_type(
+                                    field_type,
+                                    class_substitutions,
+                                ),
+                                None,
+                                (),
+                                False,
+                            )
+                        if (
+                            isinstance(member, DeclareFunctionStatement)
+                            and member.name == expr.member
+                        ):
+                            expr.resolved_method = member
+                            visibility = getattr(member, "visibility", "pub")
+                            if not self._can_access_member(scope, owner, visibility):
+                                self._diagnose(
+                                    f"member '{expr.member}' of '{owner.name}' is {visibility}",
+                                    source_path,
+                                )
+                            method_scope = Scope(
+                                parent=owner_scope,
+                                kind=ScopeKind.FUNCTION,
+                            )
+                            for type_parameter in member.type_parameters:
+                                method_scope.add(
+                                    Symbol(
+                                        type_parameter,
+                                        SymbolKind.TYPE_PARAMETER,
+                                        resolved_type=named(type_parameter),
+                                    )
+                                )
+                            class_substitutions = {
+                                name: argument
+                                for name, argument in class_substitutions.items()
+                                if name not in member.type_parameters
+                            }
+                            method_parameters = tuple(
+                                self._substitute_generic_type(
+                                    self._resolve_ast_type(
+                                        parameter.type,
+                                        method_scope,
+                                        source_path,
+                                    ),
+                                    class_substitutions,
+                                )
+                                for parameter in (
+                                    member.parameters.positional
+                                    + member.parameters.default
+                                )
+                            )
+                            return_type = (
+                                self._resolve_ast_type(
+                                    member.return_type,
+                                    method_scope,
+                                    source_path,
+                                )
+                                if member.return_type is not None
+                                else named("void")
+                            )
+                            return_type = self._substitute_generic_type(
+                                return_type,
+                                class_substitutions,
+                            )
+                            explicit_receiver = bool(
+                                member.parameters.positional
+                                and member.parameters.positional[0].name == "self"
+                            )
+                            explicit_parameters = (
+                                method_parameters[1:]
+                                if explicit_receiver
+                                else method_parameters
+                            )
+                            return (
+                                SemanticType(
+                                    "function",
+                                    arguments=explicit_parameters + (return_type,),
+                                ),
+                                member,
+                                method_parameters,
+                                explicit_receiver,
+                            )
+        self._diagnose(
+            f"unknown member '{expr.member}' on type '{object_type}'",
+            source_path,
+        )
+        return ERROR, None, (), False
+
+    def _check_statement(
+        self,
+        statement,
+        scope: Scope,
+        source_path: str,
+        class_owner: ClassStatement | None = None,
+    ) -> None:
         previous_node = self._current_node
         self._current_node = statement
         try:
-            self._check_statement_inner(statement, scope, source_path)
+            self._check_statement_inner(statement, scope, source_path, class_owner)
         finally:
             self._current_node = previous_node
 
-    def _check_statement_inner(self, statement, scope: Scope, source_path: str) -> None:
+    def _check_statement_inner(
+        self,
+        statement,
+        scope: Scope,
+        source_path: str,
+        class_owner: ClassStatement | None = None,
+    ) -> None:
         if isinstance(statement, DeclareFunctionStatement):
             function_scope = Scope(parent=scope, kind=ScopeKind.FUNCTION)
             for type_param in statement.type_parameters:
@@ -745,6 +1280,31 @@ class SemanticAnalyzer:
                 ))
             seen_params: set[str] = set()
             params: list[SemanticType] = []
+            explicit_receiver = bool(
+                statement.parameters.positional
+                and statement.parameters.positional[0].name == "self"
+            )
+            receiver_type_parameter_conflict = class_owner is not None and (
+                "self" in class_owner.type_parameters
+                or "self" in statement.type_parameters
+            )
+            if receiver_type_parameter_conflict:
+                self._diagnose(
+                    "type parameter 'self' conflicts with method receiver",
+                    source_path,
+                )
+            if class_owner is not None and not explicit_receiver:
+                receiver_type = named(
+                    class_owner.name,
+                    tuple(named(name) for name in class_owner.type_parameters),
+                    declaration=class_owner,
+                )
+                function_scope.add(Symbol(
+                    "self",
+                    SymbolKind.PARAMETER,
+                    resolved_type=receiver_type,
+                ))
+                seen_params.add("self")
             for param in statement.parameters.positional:
                 if param.name in seen_params:
                     self._diagnose(f"duplicate parameter '{param.name}'", source_path)
@@ -950,8 +1510,17 @@ class SemanticAnalyzer:
                                     f"method '{method.name}' signature mismatch in class '{statement.name}'",
                                     source_path,
                                 )
+                seen_methods: set[str] = set()
                 for member in statement.body.statements:
-                    self._check_statement(member, class_scope, source_path)
+                    if isinstance(member, DeclareFunctionStatement):
+                        if member.name in seen_methods:
+                            self._diagnose(
+                                f"duplicate method '{member.name}' in class '{statement.name}'",
+                                source_path,
+                                member,
+                            )
+                        seen_methods.add(member.name)
+                    self._check_statement(member, class_scope, source_path, statement)
             return
 
         if isinstance(statement, IfStatement):

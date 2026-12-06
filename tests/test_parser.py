@@ -1056,7 +1056,7 @@ func main -> i32 {
         self.assertEqual(en.name, "m::C")
 
     def test_parse_example_file(self) -> None:
-        example = Path(__file__).resolve().parent.parent / "examples" / "demo.platinum"
+        example = Path(__file__).resolve().parent.parent / "examples" / "demo.pl"
         source = Source.new(str(example))
 
         lexer_errors = [r.error for r in Lexer(source) if r.error]

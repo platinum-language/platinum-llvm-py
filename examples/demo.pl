@@ -1,5 +1,6 @@
 # ============================================================
-#  Platinum language demo - exercises every supported feature
+#  Platinum language feature showcase
+#  Covers front-end syntax and semantics; not every feature lowers to LLVM.
 # ============================================================
 
 #* Block comments
@@ -62,7 +63,7 @@ pub class Circle : Shape, ShapeContract {
     }
 
     pub func area() -> f64 {
-        return 3.14f64 * radius * radius;
+        return 3.14f64 * self.radius * self.radius;
     }
 }
 

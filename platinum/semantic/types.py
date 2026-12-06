@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -8,6 +8,7 @@ class SemanticType:
     kind: str
     name: str = ""
     arguments: tuple["SemanticType", ...] = ()
+    declaration: object | None = field(default=None, compare=False, repr=False)
 
     def __str__(self) -> str:
         if self.kind == "named":
@@ -41,8 +42,46 @@ UNKNOWN = SemanticType("unknown", "unknown")
 ERROR = SemanticType("error", "error")
 
 
-def named(name: str, arguments: tuple[SemanticType, ...] = ()) -> SemanticType:
-    return SemanticType("named", name, arguments)
+def named(
+    name: str,
+    arguments: tuple[SemanticType, ...] = (),
+    *,
+    declaration: object | None = None,
+) -> SemanticType:
+    return SemanticType("named", name, arguments, declaration)
+
+
+def _is_map_type_alias_pair(left: str, right: str) -> bool:
+    return {left, right} == {
+        "Map",
+        "std::collections::Map",
+    }
+
+
+def _same_semantic_type(left: SemanticType, right: SemanticType) -> bool:
+    if left.kind != right.kind or len(left.arguments) != len(right.arguments):
+        return False
+    if (
+        left.declaration is not None
+        and right.declaration is not None
+        and left.declaration is not right.declaration
+    ):
+        return False
+    if left.kind == "named":
+        if left.name != right.name and not _is_map_type_alias_pair(
+            left.name,
+            right.name,
+        ):
+            return False
+    elif left.name != right.name:
+        return False
+    return all(
+        _same_semantic_type(left_argument, right_argument)
+        for left_argument, right_argument in zip(
+            left.arguments,
+            right.arguments,
+        )
+    )
 
 
 def are_compatible(left: SemanticType, right: SemanticType) -> bool:
@@ -50,7 +89,7 @@ def are_compatible(left: SemanticType, right: SemanticType) -> bool:
     if left.kind == "error" or right.kind == "error":
         return True
     if left == right:
-        return True
+        return _same_semantic_type(left, right)
     if left.kind == "unknown" or right.kind == "unknown":
         return True
     if left.kind == "enum-subset" and right.kind == "named" and right.name == "null":
@@ -68,6 +107,8 @@ def are_compatible(left: SemanticType, right: SemanticType) -> bool:
             are_compatible(left, item) for item in right.arguments
         )
     if left.kind == "named" and right.kind == "named":
+        if _is_map_type_alias_pair(left.name, right.name):
+            return _same_semantic_type(left, right)
         if left.name in ("i32", "i64", "u32", "u64", "usize", "isize") and right.name in (
             "i32", "i64", "u32", "u64", "usize", "isize"
         ):

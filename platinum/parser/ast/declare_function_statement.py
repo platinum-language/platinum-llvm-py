@@ -35,13 +35,15 @@ class FuncParams:
     default: list[DefaultArgument] = field(default_factory=list)
 
 class DeclareFunctionStatement(Statement):
-    """A function declaration (also used for methods and interface signatures).
+    """A function definition, external declaration, or interface signature.
 
     Examples:
         ``func add(a: i32, b: i32 = 1) -> i32 { return a + b; }`` — full form.
+        ``func native_add(a: i32, b: i32) -> i32;`` — external signature.
         ``priv func helper() { }`` — private method inside a class.
         ``@inline pub func fast(x: i32) -> i32 { return x; }`` — with attributes.
-        Inside an interface, ``body`` is ``None`` and the header ends with ``;``.
+        A body-less declaration ends with ``;`` and is resolved by the native runtime.
+        Class methods have an implicit ``self`` bound to the receiver.
     """
 
     name: str

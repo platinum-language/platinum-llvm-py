@@ -10,6 +10,8 @@ class ClassStatement(Statement):
         ``class Shape { ... }`` — plain class.
         ``pub class Circle : Shape, ShapeContract { ... }`` — multiple bases.
         ``class Box<T> : Container<T> { ... }`` — generic class with generic base.
+        ``class C { let x: i32; func get() -> i32 { return self.x; } }``
+        has an implicit ``self`` inside the method.
         Members inside the body are ``DeclareFunctionStatement`` (methods) or
         ``VariableDeclarationStatement`` (fields), each with its own
         ``visibility`` (``pub``/``priv``/``prot``) and attributes.

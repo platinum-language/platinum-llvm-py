@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+from platinum.diagnostics import Diagnostic
 from platinum.lexer import Token, TokenKind, Lexer, LexerResult, Source
 from platinum.macros import MacroRegistry, default_macro_registry
 from platinum.parser import ast
@@ -11,6 +12,7 @@ class ParserResult:
     error: str | None = None
     line: int = 0
     column: int = 0
+    diagnostic: Diagnostic | None = None
 
 
 _ASSIGNMENT_OPERATORS = {
@@ -60,6 +62,39 @@ class Parser:
             self.current_token = result.token
         return result
 
+    def _failure(
+        self,
+        message: str,
+        line: int | None = None,
+        column: int | None = None,
+        diagnostic: Diagnostic | None = None,
+    ) -> ParserResult:
+        line_value = self.current_token.line if line is None else line
+        column_value = self.current_token.column if column is None else column
+        if diagnostic is None:
+            token_value = self.current_token.value
+            token_width = (
+                len(token_value)
+                if isinstance(token_value, str) and token_value
+                else 1
+            )
+            diagnostic = Diagnostic(
+                message,
+                source_path=self.source_path,
+                line=line_value or None,
+                column=column_value or None,
+                end_line=line_value or None,
+                end_column=(column_value + token_width) if column_value else None,
+                code="E0002",
+            )
+        return ParserResult(
+            None,
+            message,
+            line_value,
+            column_value,
+            diagnostic,
+        )
+
     def _mark_span(self, node: ast.Node | None, start_token: Token) -> ast.Node | None:
         """Attach the current source span to an AST node."""
         if node is None:
@@ -82,7 +117,12 @@ class Parser:
                 break
             if self.lexer_errors:
                 first = self.lexer_errors[0]
-                return ParserResult(None, f"Lexical error: {first.error}", first.line, first.column)
+                return self._failure(
+                    f"Lexical error: {first.error}",
+                    first.line,
+                    first.column,
+                    first.diagnostic,
+                )
 
             if (
                 self.current_token.is_kind(TokenKind.KEYWORD)
@@ -91,11 +131,8 @@ class Parser:
                 import_start = self.current_token
                 import_stmt = self.parse_import_statement()
                 if import_stmt is None:
-                    return ParserResult(
-                        None,
+                    return self._failure(
                         "Failed to parse import statement",
-                        self.current_token.line,
-                        self.current_token.column,
                     )
                 imports.append(self._mark_span(import_stmt, import_start))
                 self._register_imported_macros(import_stmt)
@@ -105,18 +142,25 @@ class Parser:
             if statement is None:
                 if self.lexer_errors:
                     first = self.lexer_errors[0]
-                    return ParserResult(None, f"Lexical error: {first.error}", first.line, first.column)
-                return ParserResult(
-                    None,
+                    return self._failure(
+                        f"Lexical error: {first.error}",
+                        first.line,
+                        first.column,
+                        first.diagnostic,
+                    )
+                return self._failure(
                     f"Unexpected token: {self.current_token.kind.name} = {self.current_token.value!r}",
-                    self.current_token.line,
-                    self.current_token.column,
                 )
             statements.append(statement)
 
         if self.lexer_errors:
             first = self.lexer_errors[0]
-            return ParserResult(None, f"Lexical error: {first.error}", first.line, first.column)
+            return self._failure(
+                f"Lexical error: {first.error}",
+                first.line,
+                first.column,
+                first.diagnostic,
+            )
 
         # Create block statement from all statements
         block = ast.BlockStatement(statements)
@@ -508,7 +552,7 @@ class Parser:
         return name, params, return_type, type_parameters
 
     def parse_function_statement(self) -> ast.DeclareFunctionStatement | None:
-        """Parse a function declaration: func Name<T>(args) -> type { body }"""
+        """Parse a function definition or an external declaration ending in ';'."""
         header = self._parse_function_header()
         if header is None:
             return None
@@ -516,8 +560,19 @@ class Parser:
 
         self._skip_trivia()
 
-        # Parse body
         body = self.parse_block_statement()
+        if body is None and (
+            self.current_token.is_kind(TokenKind.PUNCTUATION)
+            and self.current_token.value == ";"
+        ):
+            self._advance()
+            return ast.DeclareFunctionStatement(
+                name,
+                params,
+                return_type,
+                body=None,
+                type_parameters=type_parameters,
+            )
         if body is None:
             return None
 

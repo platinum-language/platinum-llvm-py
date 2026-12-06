@@ -7,6 +7,7 @@ character token values contain decoded contents without their quotes.
 from dataclasses import dataclass
 import re
 
+from platinum.diagnostics import Diagnostic
 from platinum.lexer.tokens import KEYWORDS, Token, TokenKind, OPERATORS
 from platinum.lexer.source import Source
 
@@ -81,6 +82,7 @@ class LexerResult:
     error: str | None = None
     line: int = 0
     column: int = 0
+    diagnostic: Diagnostic | None = None
 
 
 class Lexer:
@@ -147,6 +149,17 @@ class Lexer:
         if result.token is not None:
             result.token.line = line
             result.token.column = column
+        if result.error is not None:
+            end_line, end_column = self._location_at(self.position)
+            result.diagnostic = Diagnostic(
+                result.error,
+                source_path=self.source.source_path,
+                line=line,
+                column=column,
+                end_line=end_line,
+                end_column=end_column,
+                code="E0001",
+            )
         return result
 
     def _scan_next(self) -> LexerResult:

@@ -1,0 +1,172 @@
+(* ============================================================
+   Platinum language syntax in EBNF (ISO/IEC 14977 style).
+   Non-terminals are plain identifiers; terminals are in quotes.
+   Whitespace and comments are skipped between tokens by the lexer.
+   ============================================================ *)
+
+source_file = { import_statement | statement } ;
+
+(* ---------- lexical notes ---------- *)
+(* line comment: "#" to end of line                                   *)
+(* block comment: "#*" ... "*#"                                        *)
+(* identifier: unicode letter or "_", then unicode letters/digits/"_" *)
+(* label: "'" identifier                                               *)
+
+(* ---------- imports ---------- *)
+import_statement = "import" path [ "as" identifier ] ";"
+                 | "from" path "import" import_list ";" ;
+import_list = import_item { "," import_item } ;
+import_item = identifier [ "as" identifier ] ;
+path = identifier { "::" identifier } ;
+
+(* ---------- statements ---------- *)
+statement = [ attributes ] [ visibility ] ( declaration | simple_statement ) ;
+
+attributes = { "@" path [ "(" [ expression_list ] ")" ] } ;
+visibility = "pub" | "public" | "priv" | "private" | "prot" | "protected" ;
+
+declaration = function_declaration
+            | class_declaration
+            | struct_declaration
+            | enum_declaration
+            | interface_declaration
+            | type_alias_declaration
+            | macro_declaration ;
+
+function_declaration = "func" identifier [ type_parameters ]
+                       [ "(" [ parameter_list ] ")" ] [ "->" type ]
+                       ( block | ";" ) ;
+type_parameters = "<" identifier { "," identifier } ">" ;
+parameter_list = parameter { "," parameter } ;
+parameter = identifier ":" type [ "=" expression ] ;
+
+(* Class methods bind their receiver as "self" without a declared parameter.
+   An explicit first "self" parameter is also accepted for compatibility. *)
+class_declaration = "class" identifier [ type_parameters ]
+                    [ ":" base_list ] block ;
+base_list = base { "," base } ;
+base = path [ "<" type_argument_list ">" ] ;
+
+struct_declaration = "struct" identifier "{" { struct_field } "}" ;
+struct_field = [ visibility ] ( "let" | "const" | "mut" ) identifier ":" type [ "," ] ;
+
+enum_declaration = "enum" [ path "::" ] identifier [ type_parameters ]
+                   "{" { enum_variant } "}" ;
+enum_variant = identifier [ "(" [ type_list ] ")" ] [ "=" expression ] [ "," ] ;
+
+interface_declaration = "interface" identifier "{" { function_signature } "}" ;
+function_signature = "func" identifier [ type_parameters ]
+                     [ "(" [ parameter_list ] ")" ] [ "->" type ] ";" ;
+
+type_alias_declaration = "type" identifier "=" type ";" ;
+
+macro_declaration = "macro" identifier "(" macro_pattern ")" block ;
+macro_pattern = macro_pattern_element { "," macro_pattern_element } ;
+macro_pattern_element = "$" identifier ":" identifier
+                      | "$" "(" macro_pattern_element { "," macro_pattern_element } ")"
+                        [ separator ] repetition_operator ;
+separator = "," | ";" ;
+repetition_operator = "*" | "+" | "?" ;
+
+simple_statement = variable_declaration
+                 | return_statement
+                 | break_statement
+                 | continue_statement
+                 | expression_statement
+                 | if_statement
+                 | while_statement
+                 | for_statement
+                 | loop_statement
+                 | do_while_statement
+                 | block ;
+
+variable_declaration = ( "let" | "const" | "mut" ) identifier
+                       [ ":" type ] [ "=" expression ] ";" ;
+return_statement = "return" [ expression ] ";" ;
+break_statement = "break" [ label ] ";" ;
+continue_statement = "continue" [ label ] ";" ;
+expression_statement = expression ";" ;
+label = "'" identifier ;
+
+if_statement = "if" expression branch [ "else" ( if_statement | branch ) ] ;
+branch = block | simple_statement ;
+
+while_statement = [ label ] "while" expression branch ;
+for_statement = [ label ] "for" "("
+                [ variable_declaration | expression_statement ]
+                [ expression ] ";" [ expression ] ")" branch ;
+loop_statement = [ label ] "loop" block ;
+do_while_statement = [ label ] "do" branch "while" expression ";" ;
+
+block = "{" { statement } "}" ;
+
+(* ---------- types ---------- *)
+type = union_type ;
+union_type = primary_type { "|" primary_type } ;
+primary_type = tuple_type
+             | array_type
+             | pointer_type
+             | reference_type
+             | function_type
+             | enum_subset_type
+             | path_type ;
+tuple_type = "(" [ type { "," type } [ "," ] ] ")" ;
+array_type = "[" type [ ";" expression ] "]" ;
+pointer_type = "*" primary_type ;
+reference_type = "&" primary_type ;
+function_type = "func" "(" [ type_list ] ")" [ "->" type ] ;
+enum_subset_type = path "::" "{" identifier { "," identifier } "}" ;
+path_type = path [ "<" type_argument_list ">" ] ;
+type_argument_list = type { "," type } ;
+type_list = type { "," type } ;
+
+(* ---------- expressions ---------- *)
+expression = assignment ;
+assignment = ternary [ assignment_operator assignment ] ;
+assignment_operator = "=" | "+=" | "-=" | "*=" | "/=" | "%="
+                    | "&=" | "|=" | "^=" | "<<=" | ">>=" | ">>>=" ;
+ternary = logical_or [ "?" expression ":" expression ] ;
+logical_or = logical_and { "||" logical_and } ;
+logical_and = bitwise_or { "&&" bitwise_or } ;
+bitwise_or = bitwise_xor { "|" bitwise_xor } ;
+bitwise_xor = bitwise_and { "^" bitwise_and } ;
+bitwise_and = equality { "&" equality } ;
+equality = comparison { ( "==" | "!=" ) comparison } ;
+comparison = shift { ( "<" | "<=" | ">" | ">=" ) shift } ;
+shift = term { ( "<<" | ">>" | ">>>" ) term } ;
+term = factor { ( "+" | "-" ) factor } ;
+factor = unary { ( "*" | "/" | "%" ) unary } ;
+unary = ( "-" | "+" | "!" | "~" | "*" | "&" ) unary | postfix ;
+postfix = primary { "." identifier | "[" expression "]" | "(" [ expression_list ] ")" } ;
+primary = literal
+        | name_path
+        | macro_invocation
+        | lambda
+        | "(" expression ")" ;
+macro_invocation = "$" path "(" [ expression_list ] ")" ;
+lambda = "func" [ identifier ] [ type_parameters ]
+         [ "(" [ parameter_list ] ")" ] [ "->" type ] block ;
+name_path = path ;
+expression_list = expression { "," expression } ;
+
+(* ---------- literals ---------- *)
+literal = integer | float | string | char | boolean | null ;
+integer = decimal | hex | binary | octal ;
+decimal = digit { digit | "_" digit } [ integer_suffix ] ;
+hex = "0x" hex_digit { hex_digit | "_" hex_digit } ;
+binary = "0b" binary_digit { binary_digit | "_" binary_digit } ;
+octal = "0o" octal_digit { octal_digit | "_" octal_digit } ;
+integer_suffix = "u8" | "u16" | "u32" | "u64" | "usize"
+               | "i8" | "i16" | "i32" | "i64" | "isize" ;
+float = decimal "." [ digits ] [ exponent ] [ float_suffix ]
+      | "." digits [ exponent ] [ float_suffix ] ;
+exponent = ( "e" | "E" ) [ "+" | "-" ] digits ;
+float_suffix = "f8" | "f16" | "f32" | "f64" ;
+digits = digit { digit | "_" digit } ;
+string = '"' { unicode_char | escape_sequence } '"' ;
+char = "'" ( unicode_char | escape_sequence ) "'" ;
+boolean = "true" | "false" ;
+null = "null" ;
+escape_sequence = "\" ( "\"" | "'" | "\" | "n" | "r" | "t" | "0"
+                   | "x" hex_digit hex_digit
+                   | "u" "{" hex_digit { hex_digit } "}" ) ;

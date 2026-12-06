@@ -1,0 +1,3 @@
+[submodule "editors/vscode-platinum"]
+	path = editors/vscode-platinum
+	url = https://github.com/platinum-language/vscode-platinum.git
