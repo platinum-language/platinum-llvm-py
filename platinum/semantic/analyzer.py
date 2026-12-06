@@ -525,6 +525,8 @@ class SemanticAnalyzer:
             return named("std::string")
         if kind is TokenKind.CHAR:
             return named("char")
+        if kind is TokenKind.BYTE:
+            return named("u8")
         if kind is TokenKind.FLOAT:
             suffix = value.lower().rsplit("f", 1)[-1] if "f" in value.lower() else ""
             return named(f"f{suffix}") if suffix.isdigit() else named("f64")

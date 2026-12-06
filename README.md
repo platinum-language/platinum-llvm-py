@@ -168,9 +168,11 @@ features shown there are not yet supported by the LLVM backend.
 The lexer emits whitespace and comments as tokens, followed by one `EOF` token.
 It recognizes `#` line comments and `#* ... *#` block comments. Strings use
 double quotes; character literals use single quotes and contain exactly one
-Unicode character. Both literal types decode `\`, `\'`, `\"`, `\n`, `\r`,
-`\t`, `\0`, `\xNN`, and `\u{...}` escapes. Their token values contain the
-decoded contents without the surrounding quotes.
+Unicode character. Byte literals use the `b'X'` form, produce `u8`, and must
+contain one ASCII character or one escape that fits in a byte; for example,
+`b'A'`, `b'\\'`, and `b'\xFF'`. Character and string literals decode `\`,
+`\'`, `\"`, `\n`, `\r`, `\t`, `\0`, `\xNN`, and `\u{...}` escapes. Their token
+values contain the decoded contents without the surrounding quotes.
 
 Numeric literals support decimal integers and floats, exponent notation,
 underscores between digits, `0x` hexadecimal, `0b` binary, and `0o` octal

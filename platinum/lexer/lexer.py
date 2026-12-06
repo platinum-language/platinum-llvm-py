@@ -185,6 +185,13 @@ class Lexer:
         character = self.source.source_code[self.position]
         if character in WHITESPACE_CHARS:
             return self.__parse_whitespace()
+        if (
+            character == "b"
+            and self.position + 1 < len(self.source.source_code)
+            and self.source.source_code[self.position + 1] == "'"
+        ):
+            self.position += 1
+            return self.__parse_quoted("'", TokenKind.BYTE)
         if _is_identifier_start(character):
             return self.__parse_identifier()
         if character.isdigit() or (
@@ -409,12 +416,13 @@ class Lexer:
     def __parse_quoted(self, quote: str, kind: TokenKind) -> LexerResult:
         """Parse a quoted literal and return its decoded, unquoted contents.
 
-        Character literals must decode to exactly one Unicode code point;
-        unescaped line breaks and unterminated literals are rejected.
+        Character literals must decode to one Unicode code point. Byte
+        literals must decode to one value in the range 0..255; raw non-ASCII
+        characters must use an escape such as ``\\xFF``.
 
         Args:
             quote: Delimiter that opened the literal (single or double quote).
-            kind: Token kind to produce, either ``CHAR`` or ``STRING``.
+            kind: Token kind to produce: ``CHAR``, ``BYTE``, or ``STRING``.
 
         Returns:
             A token with decoded contents, or an error result if the literal
@@ -432,10 +440,18 @@ class Lexer:
                 self.position += 1
                 if kind is TokenKind.CHAR and len(value) != 1:
                     return LexerResult(error="Character literal must contain one character")
+                if kind is TokenKind.BYTE:
+                    if len(value) != 1 or ord(value[0]) > 0xFF:
+                        return LexerResult(error="Byte literal must contain exactly one byte")
                 return LexerResult(Token(kind, "".join(value)))
             if character in "\r\n":
                 return LexerResult(error="Unterminated string or character literal")
             if character != "\\":
+                if kind is TokenKind.BYTE and ord(character) > 0x7F:
+                    self.__recover_quoted(quote)
+                    return LexerResult(
+                        error="Byte literals require ASCII characters or byte escapes"
+                    )
                 value.append(character)
                 self.position += 1
                 continue
@@ -444,6 +460,9 @@ class Lexer:
             if error:
                 self.__recover_quoted(quote)
                 return LexerResult(error=error)
+            if kind is TokenKind.BYTE and ord(decoded) > 0xFF:
+                self.__recover_quoted(quote)
+                return LexerResult(error="Byte literal escape must fit in one byte")
             value.append(decoded)
 
         return LexerResult(error="Unterminated string or character literal")

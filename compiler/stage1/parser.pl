@@ -44,6 +44,11 @@ priv func is_identifier(value: std::string) -> bool {
     return true;
 }
 
+priv func is_byte_literal(value: std::string) -> bool {
+    return io::byte_length(value) >= 3
+        && token_is(io::slice(value, 0, 2), "b'");
+}
+
 priv func current(
     tokens: List<std::string>,
     position: List<usize>,
@@ -151,7 +156,11 @@ priv func parse_primary(
             return false;
         }
 
-        if value[0] == 34u8 || value[0] == 39u8 || (value[0] >= 48u8 && value[0] <= 57u8) {
+        if is_byte_literal(value)
+            || value[0] == 34u8
+            || value[0] == 39u8
+            || (value[0] >= 48u8 && value[0] <= 57u8)
+        {
             advance(position);
         } else if is_identifier(value) {
             advance(position);

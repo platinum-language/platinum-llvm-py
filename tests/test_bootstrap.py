@@ -30,6 +30,7 @@ class Stage1FrontendTests(unittest.TestCase):
             "'x'\n"
             "'outer while false { break 'outer; }\n"
             "1.25e-3f64 >>>= 1;\n"
+            r"b'A' b'\\' b'\'' b'\xFF'" "\n"
             "#* block comment *#\n"
         )
         expected_tokens = [
@@ -37,6 +38,7 @@ class Stage1FrontendTests(unittest.TestCase):
             "let", "value", ":", "i32", "=", "1_000", "+", "0x2a", ";",
             '"quoted \\"text\\""', "'x'", "'", "outer", "while", "false",
             "{", "break", "'", "outer", ";", "}", "1.25e-3f64", ">>>=", "1", ";",
+            "b'A'", r"b'\\'", r"b'\''", r"b'\xFF'",
         ]
 
         with TemporaryDirectory() as directory:

@@ -95,6 +95,23 @@ class LexerTests(unittest.TestCase):
             ],
         )
 
+    def test_decodes_byte_literals(self) -> None:
+        results = self.tokenize(r"""b'A' b'\\' b'\'' b'\xFF'""")
+
+        self.assertEqual(
+            [(result.token.kind, result.token.value) for result in results],
+            [
+                (TokenKind.BYTE, "A"),
+                (TokenKind.WHITESPACE, " "),
+                (TokenKind.BYTE, "\\"),
+                (TokenKind.WHITESPACE, " "),
+                (TokenKind.BYTE, "'"),
+                (TokenKind.WHITESPACE, " "),
+                (TokenKind.BYTE, "\xff"),
+                (TokenKind.EOF, None),
+            ],
+        )
+
     def test_rejects_invalid_string_literals(self) -> None:
         for source in (
             '"unterminated',
@@ -103,6 +120,11 @@ class LexerTests(unittest.TestCase):
             r'"\q"',
             r'"\u{110000}"',
         ):
+            with self.subTest(source=source):
+                self.assertIsNotNone(self.tokenize(source)[0].error)
+
+    def test_rejects_invalid_byte_literals(self) -> None:
+        for source in (r"b''", "b'AB'", "b'é'", r"b'\u{100}'"):
             with self.subTest(source=source):
                 self.assertIsNotNone(self.tokenize(source)[0].error)
 

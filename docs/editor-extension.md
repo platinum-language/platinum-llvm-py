@@ -132,6 +132,7 @@ configuration и snippets, `extension.ts` и `activationEvents` не нужны.
   "fileTypes": ["pl"],
   "patterns": [
     { "include": "#comments" },
+    { "include": "#byte-characters" },
     { "include": "#strings" },
     { "include": "#characters" },
     { "include": "#labels" },
@@ -168,6 +169,10 @@ configuration и snippets, `extension.ts` и `activationEvents` не нужны.
           "match": "\\\\(?:[\\\\\"'nrt0]|x[0-9A-Fa-f]{2}|u\\{[0-9A-Fa-f]+\\})"
         }
       ]
+    },
+    "byte-characters": {
+      "name": "constant.character.byte.platinum",
+      "match": "b'(?:[^'\\\\\\r\\n]|\\\\(?:[\\\\\"'nrt0]|x[0-9A-Fa-f]{2}|u\\{[0-9A-Fa-f]+\\}))'"
     },
     "characters": {
       "name": "constant.character.platinum",

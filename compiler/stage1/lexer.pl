@@ -2,14 +2,14 @@ import std::io as io;
 from std::collections import List;
 
 priv func is_digit(byte: u8) -> bool {
-    return byte >= 48u8 && byte <= 57u8;
+    return byte >= b'0' && byte <= b'9';
 }
 
 priv func is_identifier_start(byte: u8) -> bool {
-    return (byte >= 65u8 && byte <= 90u8)
-        || (byte >= 97u8 && byte <= 122u8)
-        || byte == 95u8
-        || byte >= 128u8;
+    return (byte >= b'A' && byte <= b'Z')
+        || (byte >= b'a' && byte <= b'z')
+        || byte == b'_'
+        || byte >= b'\x80';
 }
 
 priv func is_identifier_continue(byte: u8) -> bool {
@@ -17,7 +17,7 @@ priv func is_identifier_continue(byte: u8) -> bool {
 }
 
 priv func is_space(byte: u8) -> bool {
-    return byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8;
+    return byte == b' ' || byte == b'\t' || byte == b'\n' || byte == b'\r';
 }
 
 priv func is_character_literal(
@@ -30,35 +30,35 @@ priv func is_character_literal(
     }
 
     let first: u8 = source[index + 1];
-    if first == 92u8 {
+    if first == b'\\' {
         if index + 2 >= length {
             return false;
         }
         let escape: u8 = source[index + 2];
         mut cursor: usize = index + 3;
-        if escape == 120u8 {
+        if escape == b'x' {
             cursor += 2;
-        } else if escape == 117u8 && cursor < length && source[cursor] == 123u8 {
+        } else if escape == b'u' && cursor < length && source[cursor] == b'{' {
             cursor += 1;
-            while cursor < length && source[cursor] != 125u8 {
+            while cursor < length && source[cursor] != b'}' {
                 cursor += 1;
             }
             if cursor < length {
                 cursor += 1;
             }
         }
-        return cursor < length && source[cursor] == 39u8;
+        return cursor < length && source[cursor] == b'\'';
     }
 
-    if first < 128u8 {
-        return index + 2 < length && source[index + 2] == 39u8;
+    if first < b'\x80' {
+        return index + 2 < length && source[index + 2] == b'\'';
     }
 
     mut cursor: usize = index + 2;
-    while cursor < length && source[cursor] >= 128u8 && source[cursor] <= 191u8 {
+    while cursor < length && source[cursor] >= b'\x80' && source[cursor] <= b'\xBF' {
         cursor += 1;
     }
-    return cursor < length && source[cursor] == 39u8;
+    return cursor < length && source[cursor] == b'\'';
 }
 
 priv func number_end(
@@ -68,13 +68,13 @@ priv func number_end(
 ) -> usize {
     mut cursor: usize = start;
     if cursor + 1 < length
-        && source[cursor] == 48u8
-        && (source[cursor + 1] == 120u8
-            || source[cursor + 1] == 88u8
-            || source[cursor + 1] == 98u8
-            || source[cursor + 1] == 66u8
-            || source[cursor + 1] == 111u8
-            || source[cursor + 1] == 79u8)
+        && source[cursor] == b'0'
+        && (source[cursor + 1] == b'x'
+            || source[cursor + 1] == b'X'
+            || source[cursor + 1] == b'b'
+            || source[cursor + 1] == b'B'
+            || source[cursor + 1] == b'o'
+            || source[cursor + 1] == b'O')
     {
         cursor += 2;
         while cursor < length && is_identifier_continue(source[cursor]) {
@@ -84,32 +84,32 @@ priv func number_end(
     }
 
     while cursor < length
-        && (is_digit(source[cursor]) || source[cursor] == 95u8)
+        && (is_digit(source[cursor]) || source[cursor] == b'_')
     {
         cursor += 1;
     }
     if cursor + 1 < length
-        && source[cursor] == 46u8
+        && source[cursor] == b'.'
         && is_digit(source[cursor + 1])
     {
         cursor += 1;
         while cursor < length
-            && (is_digit(source[cursor]) || source[cursor] == 95u8)
+            && (is_digit(source[cursor]) || source[cursor] == b'_')
         {
             cursor += 1;
         }
     }
     if cursor < length
-        && (source[cursor] == 101u8 || source[cursor] == 69u8)
+        && (source[cursor] == b'e' || source[cursor] == b'E')
     {
         cursor += 1;
         if cursor < length
-            && (source[cursor] == 43u8 || source[cursor] == 45u8)
+            && (source[cursor] == b'+' || source[cursor] == b'-')
         {
             cursor += 1;
         }
         while cursor < length
-            && (is_digit(source[cursor]) || source[cursor] == 95u8)
+            && (is_digit(source[cursor]) || source[cursor] == b'_')
         {
             cursor += 1;
         }
@@ -126,27 +126,27 @@ priv func operator_width(
     length: usize,
 ) -> usize {
     if index + 3 < length
-        && source[index] == 62u8
-        && source[index + 1] == 62u8
-        && source[index + 2] == 62u8
-        && source[index + 3] == 61u8
+        && source[index] == b'>'
+        && source[index + 1] == b'>'
+        && source[index + 2] == b'>'
+        && source[index + 3] == b'='
     {
         return 4;
     }
     if index + 2 < length
-        && ((source[index] == 60u8
-                && source[index + 1] == 60u8
-                && source[index + 2] == 61u8)
-            || (source[index] == 62u8
-                && source[index + 1] == 62u8
-                && source[index + 2] == 61u8))
+        && ((source[index] == b'<'
+                && source[index + 1] == b'<'
+                && source[index + 2] == b'=')
+            || (source[index] == b'>'
+                && source[index + 1] == b'>'
+                && source[index + 2] == b'='))
     {
         return 3;
     }
     if index + 2 < length
-        && source[index] == 62u8
-        && source[index + 1] == 62u8
-        && source[index + 2] == 62u8
+        && source[index] == b'>'
+        && source[index + 1] == b'>'
+        && source[index + 2] == b'>'
     {
         return 3;
     }
@@ -157,19 +157,19 @@ priv func operator_width(
 
     let first: u8 = source[index];
     let second: u8 = source[index + 1];
-    if (first == 61u8 && second == 61u8)
-        || (first == 33u8 && second == 61u8)
-        || (first == 60u8 && (second == 61u8 || second == 60u8))
-        || (first == 62u8 && (second == 61u8 || second == 62u8))
-        || (first == 38u8 && (second == 38u8 || second == 61u8))
-        || (first == 124u8 && (second == 124u8 || second == 61u8))
-        || (first == 94u8 && second == 61u8)
-        || (first == 43u8 && second == 61u8)
-        || (first == 45u8 && (second == 61u8 || second == 62u8))
-        || (first == 42u8 && second == 61u8)
-        || (first == 47u8 && second == 61u8)
-        || (first == 37u8 && second == 61u8)
-        || (first == 58u8 && second == 58u8)
+    if (first == b'=' && second == b'=')
+        || (first == b'!' && second == b'=')
+        || (first == b'<' && (second == b'=' || second == b'<'))
+        || (first == b'>' && (second == b'=' || second == b'>'))
+        || (first == b'&' && (second == b'&' || second == b'='))
+        || (first == b'|' && (second == b'|' || second == b'='))
+        || (first == b'^' && second == b'=')
+        || (first == b'+' && second == b'=')
+        || (first == b'-' && (second == b'=' || second == b'>'))
+        || (first == b'*' && second == b'=')
+        || (first == b'/' && second == b'=')
+        || (first == b'%' && second == b'=')
+        || (first == b':' && second == b':')
     {
         return 2;
     }
@@ -185,11 +185,11 @@ pub func tokenize(source: std::string) -> List<std::string> {
         let byte: u8 = source[index];
         if is_space(byte) {
             index += 1;
-        } else if byte == 35u8 {
-            if index + 1 < length && source[index + 1] == 42u8 {
+        } else if byte == b'#' {
+            if index + 1 < length && source[index + 1] == b'*' {
                 index += 2;
                 while index + 1 < length
-                    && !(source[index] == 42u8 && source[index + 1] == 35u8)
+                    && !(source[index] == b'*' && source[index + 1] == b'#')
                 {
                     index += 1;
                 }
@@ -197,10 +197,26 @@ pub func tokenize(source: std::string) -> List<std::string> {
                     index += 2;
                 }
             } else {
-                while index < length && source[index] != 10u8 {
+                while index < length && source[index] != b'\n' {
                     index += 1;
                 }
             }
+        } else if byte == b'b'
+            && index + 1 < length
+            && source[index + 1] == b'\''
+        {
+            let start: usize = index;
+            index += 2;
+            while index < length && source[index] != b'\'' {
+                if source[index] == b'\\' && index + 1 < length {
+                    index += 1;
+                }
+                index += 1;
+            }
+            if index < length {
+                index += 1;
+            }
+            tokens = tokens.push(io::slice(source, start, index - start));
         } else if is_identifier_start(byte) {
             let start: usize = index;
             index += 1;
@@ -212,15 +228,15 @@ pub func tokenize(source: std::string) -> List<std::string> {
             let start: usize = index;
             index = number_end(source, start, length);
             tokens = tokens.push(io::slice(source, start, index - start));
-        } else if byte == 39u8 && !is_character_literal(source, index, length) {
+        } else if byte == b'\'' && !is_character_literal(source, index, length) {
             tokens = tokens.push(io::slice(source, index, 1));
             index += 1;
-        } else if byte == 34u8 || byte == 39u8 {
+        } else if byte == b'"' || byte == b'\'' {
             let start: usize = index;
             let quote: u8 = byte;
             index += 1;
             while index < length && source[index] != quote {
-                if source[index] == 92u8 && index + 1 < length {
+                if source[index] == b'\\' && index + 1 < length {
                     index += 1;
                 }
                 index += 1;

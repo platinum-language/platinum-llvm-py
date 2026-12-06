@@ -11,6 +11,8 @@ source_file = { import_statement | statement } ;
 (* block comment: "#*" ... "*#"                                        *)
 (* identifier: unicode letter or "_", then unicode letters/digits/"_" *)
 (* label: "'" identifier                                               *)
+(* byte literals contain one ASCII character or one escape resolving to
+   a value in the range 0..255; raw non-ASCII characters are not allowed. *)
 
 (* ---------- imports ---------- *)
 import_statement = "import" path [ "as" identifier ] ";"
@@ -150,7 +152,7 @@ name_path = path ;
 expression_list = expression { "," expression } ;
 
 (* ---------- literals ---------- *)
-literal = integer | float | string | char | boolean | null ;
+literal = integer | float | string | char | byte | boolean | null ;
 integer = decimal | hex | binary | octal ;
 decimal = digit { digit | "_" digit } [ integer_suffix ] ;
 hex = "0x" hex_digit { hex_digit | "_" hex_digit } ;
@@ -165,6 +167,8 @@ float_suffix = "f8" | "f16" | "f32" | "f64" ;
 digits = digit { digit | "_" digit } ;
 string = '"' { unicode_char | escape_sequence } '"' ;
 char = "'" ( unicode_char | escape_sequence ) "'" ;
+byte = "b" "'" ( ascii_byte | escape_sequence ) "'" ;
+ascii_byte = ? ASCII character other than apostrophe, backslash, CR, or LF ? ;
 boolean = "true" | "false" ;
 null = "null" ;
 escape_sequence = "\" ( "\"" | "'" | "\" | "n" | "r" | "t" | "0"

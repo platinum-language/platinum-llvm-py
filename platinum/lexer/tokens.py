@@ -9,6 +9,7 @@ class TokenKind(str, Enum):
     FLOAT = "FLOAT"
     STRING = "STRING"
     CHAR = "CHAR"
+    BYTE = "BYTE"
     OPERATOR = "OPERATOR"
     PUNCTUATION = "PUNCTUATION"
     COMMENT = "COMMENT"

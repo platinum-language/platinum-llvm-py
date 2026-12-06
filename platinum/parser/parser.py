@@ -354,6 +354,7 @@ class Parser:
             or self.current_token.is_kind(TokenKind.FLOAT)
             or self.current_token.is_kind(TokenKind.STRING)
             or self.current_token.is_kind(TokenKind.CHAR)
+            or self.current_token.is_kind(TokenKind.BYTE)
             or self.current_token.is_kind(TokenKind.BOOLEAN)
             or self.current_token.is_kind(TokenKind.NULL)
             or (
@@ -2301,6 +2302,11 @@ class Parser:
             return ast.LiteralExpression(token)
 
         if self.current_token.is_kind(TokenKind.CHAR):
+            token = self.current_token
+            self._advance()
+            return ast.LiteralExpression(token)
+
+        if self.current_token.is_kind(TokenKind.BYTE):
             token = self.current_token
             self._advance()
             return ast.LiteralExpression(token)

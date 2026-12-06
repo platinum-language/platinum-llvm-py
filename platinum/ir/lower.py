@@ -1926,6 +1926,9 @@ class _FunctionLowerer:
         elif token.kind is TokenKind.CHAR:
             type_ = IrType("named", "char")
             literal = repr(value)
+        elif token.kind is TokenKind.BYTE:
+            type_ = IrType("named", "u8")
+            literal = str(ord(value))
         elif token.kind is TokenKind.NULL:
             type_ = IrType("named", "null")
             literal = "null"

@@ -1189,6 +1189,24 @@ class JitRuntimeTests(unittest.TestCase):
             module = self._lower_project(source)
             self.assertEqual(run_module(module), 0)
 
+    def test_byte_literal_compares_with_string_index(self):
+        module = self._lower_project(
+            "func main -> i32 { "
+            "let letter: std::string = \"A\"; "
+            "let slash: std::string = \"\\\\\"; "
+            "if letter[0] != b'A' return 1; "
+            "if slash[0] != b'\\\\' return 2; "
+            "return 0; }"
+        )
+
+        ir_text = print_ir(module)
+        llvm_ir = emit_llvm_ir(module)
+        verify_llvm_ir(llvm_ir)
+
+        self.assertIn("const 65 => u8", ir_text)
+        self.assertIn("const 92 => u8", ir_text)
+        self.assertIn("icmp ne i8", llvm_ir)
+
     def test_rejects_invalid_module_path(self):
         module = self._lower_project(
             "import std::path as path; "
