@@ -93,6 +93,46 @@ priv func parse_qualified_name(
     return true;
 }
 
+priv func skip_balanced_group(
+    tokens: List<std::string>,
+    position: List<usize>,
+    opening: std::string,
+    closing: std::string,
+) -> bool {
+    if !accept(tokens, position, opening) {
+        return false;
+    }
+
+    mut depth: usize = 1;
+    while depth > 0 {
+        let token: std::string = current(tokens, position);
+        if token == "" {
+            return false;
+        }
+        advance(position);
+        if token_is(token, opening) {
+            depth += 1;
+        } else if token_is(token, closing) {
+            depth -= 1;
+        }
+    }
+    return true;
+}
+
+priv func skip_attributes(
+    tokens: List<std::string>,
+    position: List<usize>,
+) -> bool {
+    mut valid: bool = true;
+    while valid && accept(tokens, position, "@") {
+        valid = parse_qualified_name(tokens, position);
+        if valid && token_is(current(tokens, position), "(") {
+            valid = skip_balanced_group(tokens, position, "(", ")");
+        }
+    }
+    return valid;
+}
+
 priv func parse_type(
     tokens: List<std::string>,
     position: List<usize>,
@@ -149,6 +189,11 @@ priv func parse_primary(
         {
             return false;
         }
+    } else if accept(tokens, position, "$") {
+        if !is_identifier(current(tokens, position)) {
+            return false;
+        }
+        advance(position);
     } else {
         let value: std::string = current(tokens, position);
         let length: usize = io::byte_length(value);
@@ -172,17 +217,18 @@ priv func parse_primary(
     mut keep_parsing: bool = true;
     while keep_parsing {
         if accept(tokens, position, "(") {
-            if !accept(tokens, position, ")") {
+            mut arguments_closed: bool = accept(tokens, position, ")");
+            while !arguments_closed {
                 if !parse_expression(tokens, position) {
                     return false;
                 }
-                while accept(tokens, position, ",") {
-                    if !parse_expression(tokens, position) {
+                if accept(tokens, position, ",") {
+                    arguments_closed = accept(tokens, position, ")");
+                } else {
+                    if !accept(tokens, position, ")") {
                         return false;
                     }
-                }
-                if !accept(tokens, position, ")") {
-                    return false;
+                    arguments_closed = true;
                 }
             }
         } else if accept(tokens, position, "[") {
@@ -404,6 +450,158 @@ priv func parse_function(
     return parse_block(tokens, position);
 }
 
+priv func parse_struct(
+    tokens: List<std::string>,
+    position: List<usize>,
+) -> bool {
+    if !accept(tokens, position, "struct")
+        || !is_identifier(current(tokens, position))
+    {
+        return false;
+    }
+    advance(position);
+    if !accept(tokens, position, "{") {
+        return false;
+    }
+
+    mut valid: bool = true;
+    while valid && !token_is(current(tokens, position), "}") {
+        if position.get(0) >= tokens.len() {
+            return false;
+        }
+        if token_is(current(tokens, position), "mut")
+            || token_is(current(tokens, position), "let")
+            || token_is(current(tokens, position), "const")
+        {
+            advance(position);
+        }
+        if !is_identifier(current(tokens, position)) {
+            return false;
+        }
+        advance(position);
+        valid = accept(tokens, position, ":")
+            && parse_type(tokens, position);
+        if valid && accept(tokens, position, ",") {
+            continue;
+        }
+        if valid && !token_is(current(tokens, position), "}") {
+            valid = false;
+        }
+    }
+    return valid && accept(tokens, position, "}");
+}
+
+priv func parse_enum(
+    tokens: List<std::string>,
+    position: List<usize>,
+) -> bool {
+    if !accept(tokens, position, "enum")
+        || !is_identifier(current(tokens, position))
+    {
+        return false;
+    }
+    advance(position);
+    if accept(tokens, position, "<") {
+        if !is_identifier(current(tokens, position)) {
+            return false;
+        }
+        advance(position);
+        while accept(tokens, position, ",") {
+            if !is_identifier(current(tokens, position)) {
+                return false;
+            }
+            advance(position);
+        }
+        if !accept(tokens, position, ">") {
+            return false;
+        }
+    }
+    if !accept(tokens, position, "{") {
+        return false;
+    }
+
+    mut valid: bool = true;
+    mut expect_variant: bool = true;
+    while valid && !token_is(current(tokens, position), "}") {
+        if !expect_variant || !is_identifier(current(tokens, position)) {
+            return false;
+        }
+        advance(position);
+        if accept(tokens, position, "(") {
+            if !token_is(current(tokens, position), ")") {
+                valid = parse_type(tokens, position);
+                while valid && accept(tokens, position, ",") {
+                    valid = parse_type(tokens, position);
+                }
+            }
+            valid = valid && accept(tokens, position, ")");
+        }
+        if valid && accept(tokens, position, "=") {
+            valid = parse_expression(tokens, position);
+        }
+        if !valid {
+            return false;
+        }
+        expect_variant = accept(tokens, position, ",");
+        if !expect_variant && !token_is(current(tokens, position), "}") {
+            return false;
+        }
+    }
+    return valid && accept(tokens, position, "}");
+}
+
+priv func parse_class(
+    tokens: List<std::string>,
+    position: List<usize>,
+) -> bool {
+    if !accept(tokens, position, "class")
+        || !is_identifier(current(tokens, position))
+    {
+        return false;
+    }
+    advance(position);
+    if accept(tokens, position, "<") {
+        if !is_identifier(current(tokens, position)) {
+            return false;
+        }
+        advance(position);
+        while accept(tokens, position, ",") {
+            if !is_identifier(current(tokens, position)) {
+                return false;
+            }
+            advance(position);
+        }
+        if !accept(tokens, position, ">") {
+            return false;
+        }
+    }
+    if accept(tokens, position, ":") {
+        if !parse_type(tokens, position) {
+            return false;
+        }
+        while accept(tokens, position, ",") {
+            if !parse_type(tokens, position) {
+                return false;
+            }
+        }
+    }
+    return parse_block(tokens, position);
+}
+
+priv func parse_macro(
+    tokens: List<std::string>,
+    position: List<usize>,
+) -> bool {
+    if !accept(tokens, position, "macro")
+        || !is_identifier(current(tokens, position))
+    {
+        return false;
+    }
+    advance(position);
+    return skip_balanced_group(tokens, position, "(", ")")
+        && skip_balanced_group(tokens, position, "{", "}");
+}
+
 priv func parse_import(
     tokens: List<std::string>,
     position: List<usize>,
@@ -502,16 +700,47 @@ priv func parse_statement(
     tokens: List<std::string>,
     position: List<usize>,
 ) -> bool {
+    if !skip_attributes(tokens, position) {
+        return false;
+    }
     let token: std::string = current(tokens, position);
     if token_is(token, "{") {
         return parse_block(tokens, position);
     }
     if token_is(token, "pub") || token_is(token, "priv") || token_is(token, "prot") {
         advance(position);
-        return parse_function(tokens, position);
+        let member: std::string = current(tokens, position);
+        if token_is(member, "func") {
+            return parse_function(tokens, position);
+        }
+        if token_is(member, "class") {
+            return parse_class(tokens, position);
+        }
+        if token_is(member, "enum") {
+            return parse_enum(tokens, position);
+        }
+        if token_is(member, "macro") {
+            return parse_macro(tokens, position);
+        }
+        if token_is(member, "let") || token_is(member, "mut") || token_is(member, "const") {
+            return parse_variable(tokens, position);
+        }
+        return parse_struct(tokens, position);
     }
     if token_is(token, "func") {
         return parse_function(tokens, position);
+    }
+    if token_is(token, "struct") {
+        return parse_struct(tokens, position);
+    }
+    if token_is(token, "enum") {
+        return parse_enum(tokens, position);
+    }
+    if token_is(token, "class") {
+        return parse_class(tokens, position);
+    }
+    if token_is(token, "macro") {
+        return parse_macro(tokens, position);
     }
     if token_is(token, "import") || token_is(token, "from") {
         return parse_import(tokens, position);

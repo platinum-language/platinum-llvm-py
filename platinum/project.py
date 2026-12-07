@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from platinum.cfg import CfgError, filter_cfg_node, normalize_cfg_options
 from platinum.diagnostics import Diagnostic, Severity
 from platinum.lexer import Source
 from platinum.parser import Parser, ParserResult
@@ -61,8 +63,13 @@ class ProjectLoader:
     declarations become module exports.
     """
 
-    def __init__(self, root: str | Path) -> None:
+    def __init__(
+        self,
+        root: str | Path,
+        cfg_options: Iterable[str] = (),
+    ) -> None:
         self.root = Path(root).resolve()
+        self.cfg_options = normalize_cfg_options(cfg_options)
         self.modules: dict[str, LoadedModule] = {}
         self.diagnostics: list[Diagnostic] = []
         self._loading: set[str] = set()
@@ -113,7 +120,11 @@ class ProjectLoader:
             return None
         self._loading.add(module_id)
         source = Source.new(str(path))
-        parser_result = Parser(source, module=True).parse()
+        parser_result = Parser(
+            source,
+            module=True,
+            cfg_options=self.cfg_options,
+        ).parse()
         module = LoadedModule(module_id=module_id, path=path, source=source, parser_result=parser_result)
         if parser_result.error is not None:
             self.diagnostics.append(
@@ -132,6 +143,13 @@ class ProjectLoader:
             return module
         module.node = parser_result.node
         assert parser_result.node is not None
+        try:
+            filter_cfg_node(module.node, self.cfg_options)
+        except CfgError as error:
+            self._record_cfg_error(path, error)
+            self.modules[module_id] = module
+            self._loading.discard(module_id)
+            return module
         module.macros = {
             statement.name: statement
             for statement in parser_result.node.statements.statements
@@ -182,11 +200,36 @@ class ProjectLoader:
                         imported[imported_name] = declaration
             if not imported:
                 continue
-            reparsed = Parser(module.source, module=True, imported_macros=imported).parse()
+            reparsed = Parser(
+                module.source,
+                module=True,
+                imported_macros=imported,
+                cfg_options=self.cfg_options,
+            ).parse()
             if reparsed.error is None and reparsed.node is not None:
+                try:
+                    filter_cfg_node(reparsed.node, self.cfg_options)
+                except CfgError as error:
+                    self._record_cfg_error(module.path, error)
+                    continue
                 module.parser_result = reparsed
                 module.node = reparsed.node
                 module.result = None
+
+    def _record_cfg_error(self, path: Path, error: CfgError) -> None:
+        node = error.node
+        self.diagnostics.append(
+            Diagnostic(
+                str(error),
+                severity=Severity.ERROR,
+                source_path=str(path),
+                line=getattr(node, "line", None) or None,
+                column=getattr(node, "column", None) or None,
+                end_line=getattr(node, "end_line", None) or None,
+                end_column=getattr(node, "end_column", None) or None,
+                code="E0004",
+            )
+        )
 
     def _analyze_module(self, module_id: str) -> SemanticResult | None:
         module = self.modules.get(module_id)

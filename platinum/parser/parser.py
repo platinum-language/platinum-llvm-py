@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+from platinum.cfg import CfgError, cfg_enabled, normalize_cfg_options
 from platinum.diagnostics import Diagnostic
 from platinum.lexer import Token, TokenKind, Lexer, LexerResult, Source
 from platinum.macros import MacroRegistry, default_macro_registry
@@ -42,12 +43,16 @@ class Parser:
         module: bool,
         macros: MacroRegistry | None = None,
         imported_macros: dict | None = None,
+        cfg_options: frozenset[str] | None = None,
     ) -> None:
         self.source_path = source.source_path
         self.lexer = Lexer(source)
         self.module = module
         self.macro_registry = macros if macros is not None else default_macro_registry()
         self.imported_macros = imported_macros or {}
+        self.cfg_options = (
+            normalize_cfg_options() if cfg_options is None else cfg_options
+        )
         self.macro_expansion_depth = 0
         self.lexer_errors: list[LexerResult] = []
         self.current_token: Token = Token(TokenKind.EOF)
@@ -124,20 +129,6 @@ class Parser:
                     first.diagnostic,
                 )
 
-            if (
-                self.current_token.is_kind(TokenKind.KEYWORD)
-                and self.current_token.value in ("import", "from")
-            ):
-                import_start = self.current_token
-                import_stmt = self.parse_import_statement()
-                if import_stmt is None:
-                    return self._failure(
-                        "Failed to parse import statement",
-                    )
-                imports.append(self._mark_span(import_stmt, import_start))
-                self._register_imported_macros(import_stmt)
-                continue
-
             statement = self.parse_statement()
             if statement is None:
                 if self.lexer_errors:
@@ -151,7 +142,15 @@ class Parser:
                 return self._failure(
                     f"Unexpected token: {self.current_token.kind.name} = {self.current_token.value!r}",
                 )
-            statements.append(statement)
+            if isinstance(statement, ast.ImportStatement):
+                imports.append(statement)
+                try:
+                    if cfg_enabled(statement.attributes, self.cfg_options):
+                        self._register_imported_macros(statement)
+                except CfgError:
+                    pass
+            else:
+                statements.append(statement)
 
         if self.lexer_errors:
             first = self.lexer_errors[0]
@@ -187,6 +186,7 @@ class Parser:
             self.current_token.is_kind(TokenKind.OPERATOR)
             and self.current_token.value == "@"
         ):
+            attribute_start = self.current_token
             self._advance()  # consume '@'
             self._skip_trivia()
             if not self.current_token.is_kind(TokenKind.IDENTIFIER):
@@ -235,7 +235,8 @@ class Parser:
                 ):
                     return attributes
                 self._advance()  # consume ')'
-            attributes.append(ast.Attribute(ast.NamePath(tuple(parts)), arguments))
+            attribute = ast.Attribute(ast.NamePath(tuple(parts)), arguments)
+            attributes.append(self._mark_span(attribute, attribute_start))
             self._skip_trivia()
         return attributes
 
@@ -368,7 +369,14 @@ class Parser:
         ):
             statement = self.parse_expression_statement()
         if statement is not None:
-            return self._apply_modifiers(statement, visibility, attributes)
+            statement = self._apply_modifiers(statement, visibility, attributes)
+            if isinstance(statement, ast.MacroDeclarationStatement):
+                try:
+                    if cfg_enabled(statement.attributes, self.cfg_options):
+                        self.macro_registry.register_user(statement)
+                except CfgError:
+                    pass
+            return statement
         return None
 
     def _register_imported_macros(self, imp) -> None:
@@ -1802,7 +1810,6 @@ class Parser:
         if body is None:
             return None
         declaration = ast.MacroDeclarationStatement(name, [ast.MacroRule(pattern, body)])
-        self.macro_registry.register_user(declaration)
         return declaration
 
     def parse_expression_statement(self) -> ast.ExpressionStatement | None:

@@ -606,6 +606,7 @@ class _HostRuntime:
         if kind in (
             "path_join",
             "path_parent",
+            "path_parent_cstr",
             "path_filename",
             "path_module_file",
             "path_exists",
@@ -618,7 +619,14 @@ class _HostRuntime:
             )
             if (
                 len(parameter_types) != expected_parameters
-                or not all(self._is_string(type_) for type_ in parameter_types)
+                or not all(
+                    (
+                        self._is_byte_pointer(type_)
+                        if kind == "path_parent_cstr"
+                        else self._is_string(type_)
+                    )
+                    for type_ in parameter_types
+                )
                 or not expected_return
             ):
                 raise JitError(
@@ -638,7 +646,7 @@ class _HostRuntime:
                 ]
                 if kind == "path_join":
                     result = os.path.join(values[0], values[1])
-                elif kind == "path_parent":
+                elif kind in ("path_parent", "path_parent_cstr"):
                     result = os.path.dirname(values[0]) or "."
                 elif kind == "path_filename":
                     result = os.path.basename(values[0])
@@ -709,6 +717,35 @@ class _HostRuntime:
 
             return callback_type(
                 self._guard(read_file, self._empty_string_pointer())
+            )
+
+        if kind == "read_file_path":
+            if (
+                len(parameter_types) != 1
+                or not self._is_string(parameter_types[0])
+                or not self._is_string(function.return_type)
+            ):
+                raise JitError(
+                    f"invalid standard-library signature for '{function.name}'"
+                )
+            callback_type = ctypes.CFUNCTYPE(
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+            )
+
+            def read_file_path(raw_path: Any) -> int:
+                if not raw_path:
+                    raise ValueError("file path must not be null")
+                path = os.fsdecode(ctypes.string_at(raw_path))
+                contents = Path(path).read_bytes()
+                if b"\0" in contents:
+                    raise ValueError("file contains an embedded NUL byte")
+                buffer = ctypes.create_string_buffer(contents)
+                self.buffers.append(buffer)
+                return ctypes.addressof(buffer)
+
+            return callback_type(
+                self._guard(read_file_path, self._empty_string_pointer())
             )
 
         if kind == "write_file":

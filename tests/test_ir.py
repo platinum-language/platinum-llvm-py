@@ -409,6 +409,21 @@ class IrLoweringTests(unittest.TestCase):
         self.assertIn("store i32", text)
         self.assert_cfg_is_terminated(ir.functions["count"])
 
+    def test_lowers_mutable_local_initialized_after_declaration(self):
+        module = self.parse(
+            "func value -> i32 { mut result: i32; "
+            "result = 42; return result; }"
+        )
+
+        ir = lower_module(module, "late_initialized_local")
+        text = print_ir(ir)
+
+        self.assertIn("alloca => *i32", text)
+        self.assertIn("const 42 => i32", text)
+        self.assertIn("store i32 %v", text)
+        self.assertIn("load *i32", text)
+        self.assert_cfg_is_terminated(ir.functions["value"])
+
     def test_lowers_labeled_for_break_and_continue_targets(self):
         module = self.parse(
             "func sum -> i32 { mut total: i32 = 0; "
@@ -862,6 +877,28 @@ class JitRuntimeTests(unittest.TestCase):
             self.assertTrue(project.ok, "\n".join(str(d) for d in project.errors))
             return lower_project(project)
 
+    def test_runs_imported_structs_and_enum_variants(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "types.pl").write_text(
+                "pub struct BoxValue { value: i32 } "
+                "pub enum Status { Ready, Failed }",
+                encoding="utf-8",
+            )
+            (root / "main.pl").write_text(
+                "from types import BoxValue, Status; "
+                "func main -> i32 { "
+                "if Status::Ready != Status::Ready return 1; "
+                "return BoxValue(41).value + 1; }",
+                encoding="utf-8",
+            )
+            project = ProjectLoader(root).load("main.pl")
+            self.assertTrue(project.ok, "\n".join(str(d) for d in project.errors))
+
+            module = lower_project(project)
+
+        self.assertEqual(run_module(module), 42)
+
     def test_runs_standard_print_and_println_callbacks(self):
         module = self._lower_project(
             "import std; import std::io as io; "
@@ -1099,6 +1136,26 @@ class JitRuntimeTests(unittest.TestCase):
             self.assertIsNone(result)
             self.assertEqual(destination.read_bytes(), expected)
 
+    def test_runs_file_read_callback_with_string_path(self):
+        module = self._lower_project(
+            "import std::io as io; "
+            "func read_file(path: std::string) -> std::string { "
+            "return io::read_file_path(path); } "
+            "func main -> i32 { return 0; }"
+        )
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "source.txt"
+            expected = "Platinum file I/O: 世界\n".encode("utf-8")
+            path.write_bytes(expected)
+
+            result = run_module(
+                module,
+                entry_point="read_file",
+                arguments=(str(path),),
+            )
+
+            self.assertEqual(result, expected.decode("utf-8"))
+
     def test_file_read_rejects_embedded_nul_bytes(self):
         module = self._lower_project(
             "import std::io as io; "
@@ -1188,6 +1245,27 @@ class JitRuntimeTests(unittest.TestCase):
             )
             module = self._lower_project(source)
             self.assertEqual(run_module(module), 0)
+
+    def test_path_parent_cstr_accepts_pointer_arguments(self):
+        module = self._lower_project(
+            "import std::path as path; "
+            "func get_parent(value: *u8) -> std::string { "
+            "return path::parent_cstr(value); } "
+            "func main -> i32 { return 0; }"
+        )
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "src" / "main.pl"
+            path.parent.mkdir()
+            path.write_text("", encoding="utf-8")
+            path_argument = ctypes.create_string_buffer(os.fsencode(path))
+
+            result = run_module(
+                module,
+                entry_point="get_parent",
+                arguments=(ctypes.addressof(path_argument),),
+            )
+
+        self.assertEqual(result, str(path.parent))
 
     def test_byte_literal_compares_with_string_index(self):
         module = self._lower_project(

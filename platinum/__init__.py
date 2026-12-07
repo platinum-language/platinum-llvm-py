@@ -21,6 +21,7 @@ from platinum.semantic import (
     BUILTIN_TYPES,
 )
 from platinum.debug import DebugReporter
+from platinum.cfg import normalize_cfg_options, parse_cfg_option
 from platinum.project import ProjectLoader, LoadedModule, ProjectResult
 from platinum.macros import BUILTIN_MACROS, BuiltinMacro, DEBUG_PRINTER, DebugPrinter, MacroRegistry
 from platinum.ir import (
@@ -229,6 +230,7 @@ def _exception_diagnostic(
 def _project_for_source(
     source_file: str,
     project_root: str | None,
+    cfg_options: Sequence[str] = (),
 ) -> ProjectResult:
     source_path = Path(source_file).resolve()
     root = Path(project_root).resolve() if project_root else source_path.parent
@@ -240,7 +242,7 @@ def _project_for_source(
         raise _SourceProjectError(
             f"source file '{source_path}' is outside project root '{root}'."
         ) from error
-    return ProjectLoader(root).load(entry)
+    return ProjectLoader(root, cfg_options).load(entry)
 
 
 def _run_source_file(
@@ -251,12 +253,13 @@ def _run_source_file(
     libraries: Sequence[str] = (),
     library_paths: Sequence[str] = (),
     program_arguments: Sequence[str] = (),
+    cfg_options: Sequence[str] = (),
 ) -> int:
     import sys
 
     renderer = _renderer_for_color(color)
     try:
-        project = _project_for_source(source_file, project_root)
+        project = _project_for_source(source_file, project_root, cfg_options)
     except _SourceProjectError as error:
         diagnostic = Diagnostic(
             str(error),
@@ -304,13 +307,14 @@ def _compile_source_file(
     libraries: Sequence[str] = (),
     static_libraries: Sequence[str] = (),
     library_paths: Sequence[str] = (),
+    cfg_options: Sequence[str] = (),
 ) -> int:
     import os
     import sys
 
     renderer = _renderer_for_color(color)
     try:
-        project = _project_for_source(source_file, project_root)
+        project = _project_for_source(source_file, project_root, cfg_options)
     except _SourceProjectError as error:
         diagnostic = Diagnostic(
             str(error),
@@ -414,6 +418,14 @@ def main() -> int | None:
         default="auto",
         help="Color diagnostics (default: auto; respects NO_COLOR).",
     )
+    parser.add_argument(
+        "--cfg",
+        action="append",
+        default=[],
+        type=parse_cfg_option,
+        metavar="NAME[=VALUE]",
+        help="Add a conditional-compilation option (repeatable).",
+    )
     parser.add_argument("--no-files", action="store_true", help="Hide project file statistics.")
     parser.add_argument("--no-lexer", action="store_true", help="Hide lexer statistics.")
     parser.add_argument("--no-tokens", action="store_true", help="Hide the lexer token stream.")
@@ -439,6 +451,14 @@ def main() -> int | None:
         choices=("auto", "always", "never"),
         default=argparse.SUPPRESS,
         help="Color diagnostics (default: auto; respects NO_COLOR).",
+    )
+    run_parser.add_argument(
+        "--cfg",
+        action="append",
+        default=argparse.SUPPRESS,
+        type=parse_cfg_option,
+        metavar="NAME[=VALUE]",
+        help="Add a conditional-compilation option (repeatable).",
     )
     run_parser.add_argument(
         "run_source_file",
@@ -488,6 +508,14 @@ def main() -> int | None:
         choices=("auto", "always", "never"),
         default=argparse.SUPPRESS,
         help="Color diagnostics (default: auto; respects NO_COLOR).",
+    )
+    compile_parser.add_argument(
+        "--cfg",
+        action="append",
+        default=argparse.SUPPRESS,
+        type=parse_cfg_option,
+        metavar="NAME[=VALUE]",
+        help="Add a conditional-compilation option (repeatable).",
     )
     compile_parser.add_argument(
         "compile_source_file",
@@ -543,6 +571,7 @@ def main() -> int | None:
             libraries=args.link_lib,
             library_paths=args.library_path,
             program_arguments=args.program_arg,
+            cfg_options=args.cfg,
         )
     if args.command == "compile":
         return _compile_source_file(
@@ -554,6 +583,7 @@ def main() -> int | None:
             libraries=args.link_lib,
             static_libraries=args.link_static,
             library_paths=args.library_path,
+            cfg_options=args.cfg,
         )
 
     renderer = _renderer_for_color(args.color)
@@ -606,7 +636,11 @@ def main() -> int | None:
         reporter.print_lexer(lexer_results, lexer_elapsed, source_map)
 
     parser_started = perf_counter()
-    parser_result = Parser(source, module=True).parse()
+    parser_result = Parser(
+        source,
+        module=True,
+        cfg_options=normalize_cfg_options(args.cfg),
+    ).parse()
     parser_elapsed = (perf_counter() - parser_started) * 1000
     parser_errors = [] if parser_result.error is None else [parser_result.error]
     _, parser_phase = reporter.start_phase("Parser")
@@ -646,7 +680,10 @@ def main() -> int | None:
                 )
                 print(renderer.render(diagnostic), file=sys.stderr)
                 return 1
-            project_result = ProjectLoader(project_root).load(entry_path)
+            project_result = ProjectLoader(
+                project_root,
+                args.cfg,
+            ).load(entry_path)
             source_map = project_result.source_map
             semantic_result = SemanticResult(
                 ok=project_result.ok,

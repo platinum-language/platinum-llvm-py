@@ -1361,6 +1361,7 @@ def _native_function_wrapper(
     if kind in (
         "path_join",
         "path_parent",
+        "path_parent_cstr",
         "path_filename",
         "path_module_file",
         "path_exists",
@@ -1368,7 +1369,14 @@ def _native_function_wrapper(
         expected_parameters = 2 if kind == "path_join" else 1
         valid = (
             len(parameter_types) == expected_parameters
-            and all(_is_string(type_, module) for type_ in parameter_types)
+            and all(
+                (
+                    _is_byte_pointer(type_, module)
+                    if kind == "path_parent_cstr"
+                    else _is_string(type_, module)
+                )
+                for type_ in parameter_types
+            )
             and (
                 _is_named_type(function.return_type, "bool", module)
                 if kind == "path_exists"
@@ -1382,6 +1390,7 @@ def _native_function_wrapper(
         c_function = {
             "path_join": "platinum_path_join",
             "path_parent": "platinum_path_parent",
+            "path_parent_cstr": "platinum_path_parent",
             "path_filename": "platinum_path_filename",
             "path_module_file": "platinum_path_module_file",
             "path_exists": "platinum_path_exists",
@@ -1537,6 +1546,24 @@ def _native_function_wrapper(
             wrapper_name,
             "char *",
             (_c_type(parameter_types[0], module),),
+            ("arg0",),
+            ["return platinum_read_file((const char *)arg0);"],
+        )
+
+    if kind == "read_file_path":
+        if (
+            len(parameter_types) != 1
+            or not _is_string(parameter_types[0], module)
+            or not _is_string(function.return_type, module)
+        ):
+            raise NativeLinkError(
+                f"invalid standard-library signature for '{function.name}'"
+            )
+        return _render_wrapper(
+            function.name,
+            wrapper_name,
+            "char *",
+            ("char *",),
             ("arg0",),
             ["return platinum_read_file((const char *)arg0);"],
         )

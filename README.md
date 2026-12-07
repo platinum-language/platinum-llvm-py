@@ -1,7 +1,9 @@
 # Docs
 
 - [docs/syntax.ebnf](docs/syntax.ebnf) — full EBNF grammar for the language.
+- [docs/language-guide.md](docs/language-guide.md) — практическое руководство по синтаксису, правилам, стандартной библиотеке и запуску программ.
 - [docs/bootstrap.md](docs/bootstrap.md) — current self-hosting blockers and the stage0/stage1 gate.
+- [docs/roadmap.md](docs/roadmap.md) — full project roadmap from Stage0 through self-hosting and release readiness.
 - [docs/ffi.md](docs/ffi.md) — C ABI calls to shared and static foreign libraries.
 - [docs/editor-extension.md](docs/editor-extension.md) — guide for building an editor extension
   (syntax highlighting, snippets, completion, and LSP).
@@ -37,6 +39,24 @@ directory. The integer returned by `main` becomes the process exit code.
 For a `main(argc: i32, argv: **u8)` entry point, pass program arguments with
 repeatable `--program-arg` options; the source path is supplied as `argv[0]`.
 Native execution receives its arguments from the operating system.
+
+Conditional compilation uses `@cfg` attributes. Host OS and architecture flags
+are available by default; add feature flags with repeatable `--cfg` options:
+
+```platinum
+@cfg(all(windows, feature = "native"))
+func platform_value() -> i32 { return 1; }
+```
+
+```powershell
+uv run platinum run examples/hello.pl --cfg feature=native
+uv run platinum compile examples/hello.pl --cfg target_os=linux
+```
+
+Conditions support names, key/value strings, and nested `all(...)`, `any(...)`,
+and `not(...)`. Inactive imports and declarations are removed before module
+loading and semantic analysis.
+
 `std::io::read_file`, `write_file`, `byte_length`, `slice`, and `concat`
 provide file access and byte-oriented string operations; `eprint` and
 `eprintln` write diagnostics to stderr. String indexing and slice offsets count
@@ -208,7 +228,9 @@ is valid.
 Classes support multiple inheritance (`: Base1, Base2`), generic parameters (`<T>`),
 and per-member visibility: `pub`/`public`, `priv`/`private`,
 `prot`/`protected` (default `pub`). Any statement may carry attributes:
-`@tag(example)`, `@inline`, or `@export`.
+`@tag(example)`, `@inline`, or `@export`. `@cfg(...)` conditionally removes a
+statement, class member, or import before module loading and semantic analysis;
+its options are supplied by the host target and repeatable CLI `--cfg` values.
 
 Functions are first-class values: `let f = func(x: i32) -> i32 { return x + 1; };`
 parses to a `LambdaExpression`, and can be passed as an argument or returned.
@@ -468,10 +490,11 @@ bundled I/O functions and `$print`.
 
 The compiler is **not self-hosted yet**. The `platinum` command currently
 starts the Python entry point (`platinum:main`) and depends on Python and
-`llvmlite`. The initial Platinum stage1 lexer and syntax-checking parser in
-`compiler/stage1` can be built and run by stage0. The parser validates a
-deliberately limited grammar and does not yet build an AST or generate code.
-The concrete blockers and staged acceptance gate are tracked in
+`llvmlite`. Stage0 builds the Platinum Stage1 compiler in `compiler/stage1`;
+Stage1 has a restricted AST parser, semantic checks, and a `--emit-llvm` mode
+for scalar functions, calls, and `if`/`else`. It is still a limited compiler,
+not yet capable of compiling the full language or rebuilding itself. The
+concrete blockers and staged acceptance gate are tracked in
 [docs/bootstrap.md](docs/bootstrap.md). Parser support alone is not enough:
 the compiler's required language subset must also be lowered, linked, and
 tested through the native runtime before a stage1 compiler can be built.

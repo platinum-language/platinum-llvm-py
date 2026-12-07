@@ -21,6 +21,8 @@ def runtime_function_kind(name: str) -> str | None:
         return "path_join"
     if name == "std::path::__runtime_parent":
         return "path_parent"
+    if name == "std::path::__runtime_parent_cstr":
+        return "path_parent_cstr"
     if name == "std::path::__runtime_filename":
         return "path_filename"
     if name == "std::path::__runtime_module_file":
@@ -31,6 +33,8 @@ def runtime_function_kind(name: str) -> str | None:
         return "read_line"
     if name == "std::io::__runtime_read_file":
         return "read_file"
+    if name == "std::io::__runtime_read_file_path":
+        return "read_file_path"
     if name == "std::io::__runtime_write_file":
         return "write_file"
     if name == "std::io::__runtime_byte_length":

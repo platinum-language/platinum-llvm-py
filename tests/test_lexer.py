@@ -58,10 +58,10 @@ class LexerTests(unittest.TestCase):
         )
 
     def test_tokenizes_windows_whitespace(self) -> None:
-        results = self.tokenize("\r\n\t")
+        results = self.tokenize("\r\n\t\v\f")
 
         self.assertEqual(results[0].token.kind, TokenKind.WHITESPACE)
-        self.assertEqual(results[0].token.value, "\r\n\t")
+        self.assertEqual(results[0].token.value, "\r\n\t\v\f")
 
     def test_reports_unexpected_characters_and_continues(self) -> None:
         results = self.tokenize("a`b")
@@ -159,7 +159,7 @@ class LexerTests(unittest.TestCase):
         self.assertIn("Unterminated block", self.tokenize("#*")[0].error)
 
     def test_integer_and_float_formats(self) -> None:
-        source = "42 1.25 .5 1e-3 1_000 0x2a 0b101 0o17 42u32 1.0f64"
+        source = "42 1.25 .5 1. 1e-3 1_000 0x2a 0b101 0o17 42u32 1.0f64"
         results = self.tokenize(source)
 
         tokens = [
@@ -173,6 +173,7 @@ class LexerTests(unittest.TestCase):
                 (TokenKind.INTEGER, "42"),
                 (TokenKind.FLOAT, "1.25"),
                 (TokenKind.FLOAT, ".5"),
+                (TokenKind.FLOAT, "1."),
                 (TokenKind.FLOAT, "1e-3"),
                 (TokenKind.INTEGER, "1_000"),
                 (TokenKind.INTEGER, "0x2a"),

@@ -17,7 +17,12 @@ priv func is_identifier_continue(byte: u8) -> bool {
 }
 
 priv func is_space(byte: u8) -> bool {
-    return byte == b' ' || byte == b'\t' || byte == b'\n' || byte == b'\r';
+    return byte == b' '
+        || byte == b'\t'
+        || byte == b'\n'
+        || byte == b'\r'
+        || byte == b'\x0B'
+        || byte == b'\x0C';
 }
 
 priv func is_character_literal(
@@ -88,10 +93,7 @@ priv func number_end(
     {
         cursor += 1;
     }
-    if cursor + 1 < length
-        && source[cursor] == b'.'
-        && is_digit(source[cursor + 1])
-    {
+    if cursor < length && source[cursor] == b'.' {
         cursor += 1;
         while cursor < length
             && (is_digit(source[cursor]) || source[cursor] == b'_')
@@ -224,7 +226,11 @@ pub func tokenize(source: std::string) -> List<std::string> {
                 index += 1;
             }
             tokens = tokens.push(io::slice(source, start, index - start));
-        } else if is_digit(byte) {
+        } else if is_digit(byte)
+            || (byte == b'.'
+                && index + 1 < length
+                && is_digit(source[index + 1]))
+        {
             let start: usize = index;
             index = number_end(source, start, length);
             tokens = tokens.push(io::slice(source, start, index - start));

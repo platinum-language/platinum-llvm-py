@@ -769,6 +769,7 @@ def lower_project(project, module_name: str | None = None) -> IrModule:
     module_declarations: dict[str, list[ast.DeclareFunctionStatement]] = {}
     module_methods: dict[str, list[_FunctionSignature]] = {}
     module_class_types: dict[str, dict[str, IrType]] = {}
+    module_struct_types: dict[str, dict[str, IrType]] = {}
     for module_id, loaded_module in project.modules.items():
         if loaded_module.node is None:
             continue
@@ -783,12 +784,49 @@ def lower_project(project, module_name: str | None = None) -> IrModule:
             if isinstance(statement, ast.ClassStatement)
             and not statement.type_parameters
         }
+        module_struct_types[module_id] = {
+            statement.name: IrType(
+                "named",
+                statement.name
+                if module_id == project.entry
+                else f"{module_id}::{statement.name}",
+            )
+            for statement in loaded_module.node.statements.statements
+            if isinstance(statement, ast.StructStatement)
+        }
+
+    module_enum_types = {
+        module_id: _collect_enum_types(
+            loaded_module.node.statements.statements,
+            loaded_module.node.source_path,
+        )
+        for module_id, loaded_module in project.modules.items()
+        if loaded_module.node is not None
+    }
+    for module_id, enum_types in module_enum_types.items():
+        for name, enum_type in list(enum_types.items()):
+            type_name = (
+                name
+                if module_id == project.entry
+                else f"{module_id}::{name}"
+            )
+            qualified = _EnumTypeInfo(
+                type_name,
+                enum_type.variants,
+                enum_type.type_parameters,
+                enum_type.has_payload,
+            )
+            enum_types[name] = qualified
+            enum_types[f"{module_id}::{name}"] = qualified
 
     module_type_substitutions: dict[str, dict[str, IrType]] = {}
     for module_id, loaded_module in project.modules.items():
         if loaded_module.node is None:
             continue
         substitutions = dict(module_class_types[module_id])
+        substitutions.update(module_struct_types[module_id])
+        for enum_name, enum_type in module_enum_types[module_id].items():
+            substitutions[enum_name] = IrType("named", enum_type.name)
         for imp in loaded_module.node.imports:
             target_id = "::".join(imp.module_path.parts)
             target_module = project.modules.get(target_id)
@@ -798,12 +836,29 @@ def lower_project(project, module_name: str | None = None) -> IrModule:
             if imp.names:
                 for imported_name in imp.names:
                     export = target_module.exports.get(imported_name)
-                    if export is None or not isinstance(export.node, ast.ClassStatement):
+                    if export is None:
                         continue
-                    class_type = target_types.get(export.node.name)
-                    if class_type is not None:
-                        bound_name = imp.aliases.get(imported_name, imported_name)
-                        substitutions[bound_name] = class_type
+                    bound_name = imp.aliases.get(imported_name, imported_name)
+                    if isinstance(export.node, ast.ClassStatement):
+                        class_type = target_types.get(export.node.name)
+                        if class_type is not None:
+                            substitutions[bound_name] = class_type
+                    elif isinstance(export.node, ast.StructStatement):
+                        struct_type = module_struct_types.get(target_id, {}).get(
+                            export.node.name
+                        )
+                        if struct_type is not None:
+                            substitutions[bound_name] = struct_type
+                    elif isinstance(export.node, ast.EnumStatement):
+                        enum_type = module_enum_types.get(target_id, {}).get(
+                            imported_name
+                        )
+                        if enum_type is not None:
+                            module_enum_types[module_id][bound_name] = enum_type
+                            substitutions[bound_name] = IrType(
+                                "named",
+                                enum_type.name,
+                            )
             else:
                 alias = imp.alias or imp.module_path.parts[-1]
                 for name, class_type in target_types.items():
@@ -811,6 +866,34 @@ def lower_project(project, module_name: str | None = None) -> IrModule:
                     if export is not None and isinstance(export.node, ast.ClassStatement):
                         substitutions[f"{alias}::{name}"] = class_type
                         substitutions[f"{target_id}::{name}"] = class_type
+                for name, struct_type in module_struct_types.get(
+                    target_id,
+                    {},
+                ).items():
+                    export = target_module.exports.get(name)
+                    if export is not None and isinstance(
+                        export.node,
+                        ast.StructStatement,
+                    ):
+                        substitutions[f"{alias}::{name}"] = struct_type
+                        substitutions[f"{target_id}::{name}"] = struct_type
+                for name, enum_type in module_enum_types.get(
+                    target_id,
+                    {},
+                ).items():
+                    export = target_module.exports.get(name)
+                    if export is not None and isinstance(
+                        export.node,
+                        ast.EnumStatement,
+                    ):
+                        key = f"{alias}::{name}"
+                        module_enum_types[module_id][key] = enum_type
+                        module_enum_types[module_id][f"{target_id}::{name}"] = enum_type
+                        substitutions[key] = IrType("named", enum_type.name)
+                        substitutions[f"{target_id}::{name}"] = IrType(
+                            "named",
+                            enum_type.name,
+                        )
         module_type_substitutions[module_id] = substitutions
 
     module_composite_types = {
@@ -821,6 +904,7 @@ def lower_project(project, module_name: str | None = None) -> IrModule:
         if loaded_module.node is not None
     }
     class_composites: dict[str, _CompositeTypeInfo] = {}
+    struct_composites: dict[str, _CompositeTypeInfo] = {}
     for module_id, composites in module_composite_types.items():
         for name, composite in list(composites.items()):
             substitutions = {
@@ -839,22 +923,19 @@ def lower_project(project, module_name: str | None = None) -> IrModule:
             class_type = module_class_types[module_id].get(name)
             if class_type is not None:
                 class_composites[class_type.name] = normalized
+            struct_type = module_struct_types[module_id].get(name)
+            if struct_type is not None:
+                composites[struct_type.name] = normalized
+                struct_composites[struct_type.name] = normalized
     for module_id, substitutions in module_type_substitutions.items():
         composites = module_composite_types[module_id]
-        for name, class_type in substitutions.items():
-            composite = class_composites.get(class_type.name)
+        for name, type_ in substitutions.items():
+            composite = class_composites.get(type_.name)
+            if composite is None:
+                composite = struct_composites.get(type_.name)
             if composite is not None:
                 composites[name] = composite
-                composites[class_type.name] = composite
-
-    module_enum_types = {
-        module_id: _collect_enum_types(
-            loaded_module.node.statements.statements,
-            loaded_module.node.source_path,
-        )
-        for module_id, loaded_module in project.modules.items()
-        if loaded_module.node is not None
-    }
+                composites[type_.name] = composite
 
     for module_id, loaded_module in project.modules.items():
         if loaded_module.node is None:
@@ -1108,6 +1189,16 @@ def lower_project(project, module_name: str | None = None) -> IrModule:
                 class_type.name,
                 tuple(type_ for _, type_ in composite.fields),
             )
+    for module_id, struct_types in module_struct_types.items():
+        if module_id == project.entry:
+            continue
+        for name, struct_type in struct_types.items():
+            composite = module_composite_types[module_id][name]
+            result.types[struct_type.name] = IrType(
+                "struct",
+                struct_type.name,
+                tuple(type_ for _, type_ in composite.fields),
+            )
     for imp in entry_module.node.imports:
         if not imp.names:
             continue
@@ -1127,10 +1218,11 @@ def lower_project(project, module_name: str | None = None) -> IrModule:
                 export.node.aliased_type,
                 module_type_substitutions[target_id],
             )
-    _register_enum_ir_types(
-        result,
-        module_enum_types.get(project.entry, {}),
-    )
+    project_enum_types: dict[str, _EnumTypeInfo] = {}
+    for enum_types in module_enum_types.values():
+        for enum_type in enum_types.values():
+            project_enum_types[enum_type.name] = enum_type
+    _register_enum_ir_types(result, project_enum_types)
 
     for module_id, declarations in module_declarations.items():
         loaded_module = project.modules[module_id]
@@ -1511,12 +1603,31 @@ class _FunctionLowerer:
                     statement,
                     f"duplicate local '{statement.name}'",
                 )
+            mutable = statement.keyword == "mut"
             if statement.initializer is None:
-                raise _lowering_error(
-                    self.source_path,
-                    statement,
-                    f"uninitialized local '{statement.name}' is not supported by IR lowering",
+                if not mutable or statement.var_type is None:
+                    raise _lowering_error(
+                        self.source_path,
+                        statement,
+                        f"uninitialized local '{statement.name}' requires a mutable declaration with an explicit type",
+                    )
+                declared_type = _ast_type_to_ir(
+                    statement.var_type,
+                    self.type_substitutions,
                 )
+                slot_value = self._emit(
+                    "alloca",
+                    result_type=IrType("ptr", arguments=(declared_type,)),
+                )
+                assert slot_value is not None
+                self.scopes[-1][statement.name] = _LocalBinding(
+                    declared_type,
+                    slot_value,
+                    mutable=True,
+                    slot=True,
+                )
+                return False
+
             value = self._lower_expression(statement.initializer)
             if value is None:
                 raise _lowering_error(
@@ -1530,7 +1641,6 @@ class _FunctionLowerer:
                 else value.type
             )
             value = self._coerce(value, declared_type, statement)
-            mutable = statement.keyword == "mut"
             binding_value = value
             slot = False
             if mutable or declared_type.kind == "array":
@@ -2053,17 +2163,24 @@ class _FunctionLowerer:
                 expression.target,
                 f"cannot assign to immutable local '{name}'",
             )
-        current_value = self._read_binding(local_binding)
-        value = self._lower_expression(expression.value)
-        if value is None:
-            raise _lowering_error(
-                self.source_path,
-                expression.value,
-                "void expression cannot be assigned to a local",
-            )
         if expression.operator is ast.AssignmentOperator.ASSIGN:
-            result = self._coerce(value, current_value.type, expression)
+            value = self._lower_expression(expression.value)
+            if value is None:
+                raise _lowering_error(
+                    self.source_path,
+                    expression.value,
+                    "void expression cannot be assigned to a local",
+                )
+            result = self._coerce(value, local_binding.type, expression)
         else:
+            current_value = self._read_binding(local_binding)
+            value = self._lower_expression(expression.value)
+            if value is None:
+                raise _lowering_error(
+                    self.source_path,
+                    expression.value,
+                    "void expression cannot be assigned to a local",
+                )
             operator = _ASSIGNMENT_BINARY_OPERATORS[expression.operator]
             result = self._lower_binary_values(current_value, value, operator, expression)
             result = self._coerce(result, current_value.type, expression)

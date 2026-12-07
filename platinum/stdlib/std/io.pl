@@ -6,6 +6,7 @@ priv func __runtime_eprintln<T>(value: T);
 priv func __runtime_format<T>(template: std::string, value: T) -> std::string;
 priv func __runtime_read_line() -> std::string;
 priv func __runtime_read_file(path: *u8) -> std::string;
+priv func __runtime_read_file_path(path: std::string) -> std::string;
 priv func __runtime_write_file(path: *u8, contents: std::string);
 priv func __runtime_byte_length(value: std::string) -> usize;
 priv func __runtime_slice(
@@ -51,6 +52,11 @@ pub func read_line() -> std::string {
 # Reads a NUL-terminated path; file contents with embedded NUL bytes are rejected.
 pub func read_file(path: *u8) -> std::string {
     return __runtime_read_file(path);
+}
+
+# Reads a file using a path already represented as a Platinum string.
+pub func read_file_path(path: std::string) -> std::string {
+    return __runtime_read_file_path(path);
 }
 
 # Replaces the destination file with the supplied NUL-terminated string.
